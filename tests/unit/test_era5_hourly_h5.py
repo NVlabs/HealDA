@@ -6,8 +6,9 @@ import json
 import h5py
 import numpy as np
 import pandas as pd
+import pytest
 
-from healda.datasets.era5_hourly_h5 import SIDECAR, Era5HourlyH5
+from healda.datasets.era5_hourly_h5 import SIDECAR, VALID_STEPS, Era5HourlyH5
 
 
 def write_pack(root, channels, values):
@@ -35,3 +36,34 @@ def test_a_channel_subset_reads_the_same_values_as_the_whole_pack(tmp_path):
 
     subset = Era5HourlyH5(str(tmp_path), ["z50", "u50"]).read(times)
     np.testing.assert_array_equal(subset, values[steps][:, [3, 0]])
+
+
+def test_steps_past_the_valid_marker_come_from_the_next_pack(tmp_path):
+    channels = ["t2m", "z500"]
+    rng = np.random.default_rng(1)
+    final = rng.standard_normal((8, 2, 2, 3)).astype(np.float32)
+    final[4:] = np.nan
+    preliminary = rng.standard_normal((8, 2, 2, 3)).astype(np.float32)
+    write_pack(tmp_path / "final", channels, final)
+    write_pack(tmp_path / "preliminary", channels, preliminary)
+    (tmp_path / "final" / VALID_STEPS).write_text(json.dumps({"2025": 4}))
+    roots = [str(tmp_path / "final"), str(tmp_path / "preliminary")]
+    times = pd.date_range("2025-01-01", periods=8, freq="6h")
+
+    reader = Era5HourlyH5(roots, channels)
+
+    assert reader.steps_by_year[2025] == 8
+    out = reader.read(times)
+    np.testing.assert_array_equal(out[:4], final[:4])
+    np.testing.assert_array_equal(out[4:], preliminary[4:])
+
+
+def test_a_step_past_every_valid_marker_is_an_error_not_nan(tmp_path):
+    write_pack(tmp_path, ["t2m"], np.zeros((8, 1, 2, 3), dtype=np.float32))
+    (tmp_path / VALID_STEPS).write_text(json.dumps({"2025": 4}))
+
+    reader = Era5HourlyH5(str(tmp_path), ["t2m"])
+
+    assert reader.steps_by_year[2025] == 4
+    with pytest.raises(ValueError, match="no pack holds"):
+        reader.read(pd.DatetimeIndex(["2025-01-02T06"]))

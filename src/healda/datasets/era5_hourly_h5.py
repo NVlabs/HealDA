@@ -12,6 +12,11 @@ A channel list may span several packs, and a channel's time axis may be split ac
 them; each channel is read per time step from the first pack, in the order given, whose
 year file reaches that step. Listing a final archive before a preliminary one that extends
 it therefore reads the final archive wherever it exists.
+
+A year file may be allocated longer than the data written into it, so that it can be
+extended in place. An optional ``metadata/valid_steps.json`` sidecar, ``{"YYYY": n}``,
+then says that the year file reaches only its first ``n`` steps; the allocated steps after
+them are not read. A year without an entry reaches its full length.
 """
 
 import concurrent.futures
@@ -25,6 +30,7 @@ import pandas as pd
 
 
 SIDECAR = "metadata/data.json"
+VALID_STEPS = "metadata/valid_steps.json"
 
 
 class _Pack:
@@ -45,6 +51,11 @@ class _Pack:
             for entry in os.scandir(root)
             if entry.name.endswith(".h5") and entry.name[:-3].isdigit()
         }
+        valid_path = os.path.join(root, VALID_STEPS)
+        self.valid_steps: dict[int, int] = {}
+        if os.path.exists(valid_path):
+            with open(valid_path) as f:
+                self.valid_steps = {int(y): int(n) for y, n in json.load(f).items()}
 
         # An h5py handle does not survive a fork, so years open on first read in
         # whichever dataloader worker process asks for them.
@@ -61,7 +72,8 @@ class _Pack:
         if year not in self._nsteps:
             path = os.path.join(self.root, f"{year}.h5")
             with h5py.File(path, "r") as handle:
-                self._nsteps[year] = int(handle[self.h5_path].shape[0])
+                allocated = int(handle[self.h5_path].shape[0])
+            self._nsteps[year] = min(allocated, self.valid_steps.get(year, allocated))
         return self._nsteps[year]
 
     def close(self) -> None:
