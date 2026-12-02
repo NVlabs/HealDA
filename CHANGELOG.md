@@ -16,6 +16,8 @@ All notable changes are documented in this file. The format is based on
 
 ### Changed
 
+- The HealDA v2 checkpoint on Hugging Face (`nvidia/healda-v2`) is the Muon-trained one;
+  the first, AdamW-trained checkpoint stays available at revision `v2-r14`.
 - `DAModel.to_physical` (the analyses `load_da_model` returns) gives NaN for `sst` over land,
   as ERA5 does, instead of the training loader's fill of 290 K.
 - Training recipes are modules in `healda.training.recipes` (`check`, `init_network`,
