@@ -59,3 +59,11 @@ def test_set_citation():
     assert release.set_citation(once, "0.2.0", "2026-02-01") == once.replace(
         "0.1.0", "0.2.0"
     ).replace("2026-01-01", "2026-02-01")
+
+
+def test_changelog_lists_are_not_split():
+    assert release.split_lists((REPO / "CHANGELOG.md").read_text()) == []
+    text = "## [Unreleased]\n\n### Added\n\n- a\n\n- b\n\n### Fixed\n\n- c\n"
+    assert release.split_lists(text) == ["### Added: a blank line splits its list"]
+    with pytest.raises(ValueError, match="splits"):
+        release.cut_changelog(text, "0.2.0", "2026-02-01")

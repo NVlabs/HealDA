@@ -25,6 +25,16 @@ def _key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
+def split_lists(text: str) -> list[str]:
+    """The ``### `` sections of ``text`` whose list a blank line splits in two."""
+    found = []
+    for section in re.split(r"^(?=### )", text, flags=re.M)[1:]:
+        heading, _, entries = section.partition("\n")
+        if "\n\n- " in entries.strip():
+            found.append(f"{heading}: a blank line splits its list")
+    return found
+
+
 def cut_changelog(text: str, version: str, date: str) -> tuple[str, str]:
     """Return the changelog with ``version`` released on ``date``, and its notes."""
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
@@ -42,6 +52,8 @@ def cut_changelog(text: str, version: str, date: str) -> tuple[str, str]:
     kept = [s.strip() for s in sections if s.strip().count("\n")]
     if not kept:
         raise ValueError("## [Unreleased] has no entries")
+    if problems := split_lists(body):
+        raise ValueError("; ".join(problems))
     notes = "\n\n".join(([head.strip()] if head.strip() else []) + kept) + "\n"
     rest = text[match.end() :]
     section = f"{UNRELEASED}## [{version}] - {date}\n\n{notes}" + ("\n" if rest else "")

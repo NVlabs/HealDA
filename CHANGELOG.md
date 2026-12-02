@@ -10,6 +10,8 @@ All notable changes are documented in this file. The format is based on
 
 ### Changed
 
+- The `release` workflow refuses a changelog section whose list a blank line splits.
+
 ### Deprecated
 
 ### Removed
@@ -19,45 +21,6 @@ All notable changes are documented in this file. The format is based on
 ## [0.1.0] - 2026-12-02
 
 ### Added
-
-- Training presets as YAML: `src/healda/configs/loops/<name>.yaml`, one file per preset
-  naming the preset it `extends`, the fields it changes and its aliases, loaded into
-  `healda.cli.train.LOOPS` by `healda.training.presets`. `healda-train --config` takes a
-  preset name or a file, which may extend a shipped preset; `--name` defaults to it, and
-  `--verbose` prints the resolved loop as preset YAML. The presets were previously Python constants in
-  `healda.cli.train`. `parse_dict` now reads an int into a float field and rejects a float
-  YAML read as a string (`1e-4`, `1.0e5`) with a hint.
-- MkDocs documentation site with an API reference, built by the `docs` workflow and
-  published to GitHub Pages with mike; `make docs` and `make docs-serve`.
-- Releases are made by the `release` workflow, run by hand with a version `X.Y.Z`: it
-  dates this file's `[Unreleased]` section as `[X.Y.Z]`, tags the commit `X.Y.Z`, creates
-  the GitHub release from that section and publishes the documentation as version
-  `X.Y.Z`, aliased `latest`. The package version comes from the tag: `X.Y.Z` on it,
-  `X.Y.(Z+1).devN+g<hash>` after it.
-- README badges and `CITATION.cff`.
-- `scripts/etl/era5/`: the ERA5 hourly HDF5 year-file ETL (build, verify, thin, split, ARCO
-  ERA5T), run as `python -m scripts.etl.era5.<step>` from the repository root;
-  `docs/etl_era5.md`.
-- `scripts/etl/nnja/`: the NNJA observation ETL (pull, decode PrepBUFR, GPS-RO, satellite
-  winds and sounders, thin the IR sounders, radiosonde splice), run as
-  `python -m scripts.etl.nnja.<step>` from the repository root; `docs/etl_nnja.md`. The
-  decoder, earth2bufr, is in the `etl` extra.
-- Documentation: "Building the training data" (`docs/etl.md`), an overview of both ETLs
-  linking their pages.
-- `healda.observations.schema.footprint_fields(sensor)` and `channel_field(sensor, channel)`:
-  the satellite archive's columns, which the NNJA ETL writes the archive with;
-  `channel_field(..., kelvin=False)` gives IASI and CrIS channels as stored (radiance).
-- Training recipes: the `recipe` and `recipe_args` fields of `TrainingLoop` name a provider
-  in `healda.training.providers.RECIPE_PROVIDERS` that supplies the optimizer, the network
-  initialisation for training and the lr schedule. Without a recipe (the default) training
-  uses AdamW with the warmup and cosine schedule, unchanged.
-- `TrainingLoopBase.lr_scale(cur_nimg)`: the lr schedule as a method a subclass or recipe can
-  override.
-- `stop_nimg`: training ends at that sample count, saving training state there, so a branch
-  such as a cooldown stops on the checkpoint it is meant to produce; a launch resuming at or
-  past it exits at once.
-- `finetune_keep_nimg`: a run started from a `finetune_from` checkpoint keeps that
-  checkpoint's sample count, so its lr schedule continues from where the parent stopped.
 
 - Installable `healda` package and `healda-train` console entry point.
 - Public training, checkpointing, observation-loading, and distributed
@@ -99,20 +62,52 @@ All notable changes are documented in this file. The format is based on
 - `healda-inference-local --final-frame-obs-hours N`: keeps only the observations of the first
   N hours in the final frame of each window, emulating a cycle run before late observations
   arrive; earlier frames keep all of theirs.
+- Training presets as YAML: `src/healda/configs/loops/<name>.yaml`, one file per preset
+  naming the preset it `extends`, the fields it changes and its aliases, loaded into
+  `healda.cli.train.LOOPS` by `healda.training.presets`. `healda-train --config` takes a
+  preset name or a file, which may extend a shipped preset; `--name` defaults to it, and
+  `--verbose` prints the resolved loop as preset YAML. The presets were previously Python
+  constants in `healda.cli.train`. `parse_dict` now reads an int into a float field and
+  rejects a float YAML read as a string (`1e-4`, `1.0e5`) with a hint.
+- MkDocs documentation site with an API reference, built by the `docs` workflow and
+  published to GitHub Pages with mike; `make docs` and `make docs-serve`.
+- Releases are made by the `release` workflow, run by hand with a version `X.Y.Z`: it
+  dates this file's `[Unreleased]` section as `[X.Y.Z]`, tags the commit `X.Y.Z`, creates
+  the GitHub release from that section and publishes the documentation as version
+  `X.Y.Z`, aliased `latest`. The package version comes from the tag: `X.Y.Z` on it,
+  `X.Y.(Z+1).devN+g<hash>` after it.
+- README badges and `CITATION.cff`.
+- `scripts/etl/era5/`: the ERA5 hourly HDF5 year-file ETL (build, verify, thin, split, ARCO
+  ERA5T), run as `python -m scripts.etl.era5.<step>` from the repository root;
+  `docs/etl_era5.md`.
+- `scripts/etl/nnja/`: the NNJA observation ETL (pull, decode PrepBUFR, GPS-RO, satellite
+  winds and sounders, thin the IR sounders, radiosonde splice), run as
+  `python -m scripts.etl.nnja.<step>` from the repository root; `docs/etl_nnja.md`. The
+  decoder, earth2bufr, is in the `etl` extra.
+- Documentation: "Building the training data" (`docs/etl.md`), an overview of both ETLs
+  linking their pages.
+- `healda.observations.schema.footprint_fields(sensor)` and `channel_field(sensor, channel)`:
+  the satellite archive's columns, which the NNJA ETL writes the archive with;
+  `channel_field(..., kelvin=False)` gives IASI and CrIS channels as stored (radiance).
+- Training recipes: the `recipe` and `recipe_args` fields of `TrainingLoop` name a provider
+  in `healda.training.providers.RECIPE_PROVIDERS` that supplies the optimizer, the network
+  initialisation for training and the lr schedule. Without a recipe (the default) training
+  uses AdamW with the warmup and cosine schedule, unchanged.
+- `TrainingLoopBase.lr_scale(cur_nimg)`: the lr schedule as a method a subclass or recipe can
+  override.
+- `stop_nimg`: training ends at that sample count, saving training state there, so a branch
+  such as a cooldown stops on the checkpoint it is meant to produce; a launch resuming at or
+  past it exits at once.
+- `finetune_keep_nimg`: a run started from a `finetune_from` checkpoint keeps that
+  checkpoint's sample count, so its lr schedule continues from where the parent stopped.
 
 ### Changed
 
 - The default wandb project is `ufs-da`, the project every HealDA run so far logged to.
-- `healda.observations.schema` describes the NNJA archive as written: `hpx2048_nest` is
-  nullable and source quality flags have per-sensor types (CrIS `scan_quality` uint16).
 - `v2-nnja-latlon-final` is renamed `v2-nnja-latlon-beta`; the old name remains an alias.
 - Training is launched through the packaged CLI.
 - Under time parallelism only the temporal-attention branch is all-to-all'd, in bf16;
   the residual stream stays time-sharded.
-- The DiT block stack is compiled with a dynamic observation count, so it no longer
-  recompiles when the count first changes.
-- The fused FiLM tokenizer indexes rows in int64; int32 row addresses overflowed past
-  2**31 / feature-dim rows, which one unsharded analysis window exceeds.
 - earth2grid is pinned to a git revision instead of the `main` tarball.
 - `ObservationBatch["obs_v2"]` holds, per analysis time, a long table or an
   `Observations`: satellite footprint blocks (`healda.observations.footprints`) plus a
@@ -128,3 +123,12 @@ All notable changes are documented in this file. The format is based on
 
 - `healda.utils.storage.get_duckdb_connection`; `duckdb` is no longer a runtime
   dependency.
+
+### Fixed
+
+- `healda.observations.schema` describes the NNJA archive as written: `hpx2048_nest` is
+  nullable and source quality flags have per-sensor types (CrIS `scan_quality` uint16).
+- The DiT block stack is compiled with a dynamic observation count, so it no longer
+  recompiles when the count first changes.
+- The fused FiLM tokenizer indexes rows in int64; int32 row addresses overflowed past
+  2**31 / feature-dim rows, which one unsharded analysis window exceeds.
