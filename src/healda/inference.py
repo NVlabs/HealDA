@@ -284,12 +284,13 @@ class DAModel:
 
     def to_physical(self, prediction: torch.Tensor) -> torch.Tensor:
         """Model space ``(b, C, lat, lon)`` -> physical units, bounded channels clipped
-        to their physical range, fills re-imposed."""
+        to their physical range, fills re-imposed; sst is NaN over land, as in ERA5."""
         return to_physical(
             prediction,
             self.loop,
             restore_fill=self.loop.use_masked_domain_loss,
             clamp=True,
+            fill={"sst": float("nan")},
         )
 
 
@@ -303,12 +304,18 @@ def _frame_rows(table: pa.Table, windows: pd.DatetimeIndex) -> dict[str, pa.Tabl
 
 
 def to_physical(
-    prediction: torch.Tensor, loop, *, restore_fill: bool, clamp: bool = False
+    prediction: torch.Tensor,
+    loop,
+    *,
+    restore_fill: bool,
+    clamp: bool = False,
+    fill: Mapping[str, float] | None = None,
 ) -> torch.Tensor:
     """Model space -> physical units, channel axis 1.
 
     Spatial dims are ``(lat, lon)`` or one flat axis of the run's grid. With
-    ``restore_fill``, masked channels get the loader's fill outside their domain.
+    ``restore_fill``, masked channels get the loader's fill outside their domain, or the
+    channel's value in ``fill``.
     With ``clamp``, bounded channels are clipped to ``state_transforms.PHYSICAL_BOUNDS``.
     """
     channels = list(loop.batch_info.channels)
@@ -330,6 +337,7 @@ def to_physical(
             state_masks.HPX64,
             loop._pipeline_pixel_order,
             channel_axis=1,
+            fill=fill,
         )
     shape = physical.shape
     grid = (
@@ -338,7 +346,7 @@ def to_physical(
         else physical
     )
     return state_transforms.restore_fill(
-        grid, channels, state_masks.LATLON_025, None, channel_axis=1
+        grid, channels, state_masks.LATLON_025, None, channel_axis=1, fill=fill
     ).reshape(shape)
 
 

@@ -71,6 +71,21 @@ def test_restore_fill_only_touches_outside_the_domain():
 
 
 @pytest.mark.parametrize("backend", ["numpy", "torch"])
+def test_restore_fill_with_nan_marks_land_sst_missing(backend):
+    from healda.datasets.da.state_masks import HPX64, state_mask
+
+    valid = state_mask("ocean", HPX64)
+    x = np.full((2, valid.size), 275.0)
+    x = torch.as_tensor(x) if backend == "torch" else x
+    out = np.asarray(
+        st.restore_fill(x, ["sst", "tas"], HPX64, channel_axis=0, fill={"sst": np.nan})
+    )
+    assert np.all(out[0][valid] == 275.0)
+    assert np.all(np.isnan(out[0][~valid])), "land sst must be NaN, as in ERA5"
+    assert np.all(out[1] == 275.0)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "torch"])
 def test_clamp_physical_clips_bounded_channels_only(backend):
     channels = ["Q850", "sic", "tcc", "T850", "tcwv"]
     x = np.array([-1e-4, 1.12, -0.1, -5.0, np.nan], dtype=np.float32)[:, None, None]

@@ -141,8 +141,10 @@ def test_to_physical_denormalizes_inverts_tcw_and_restores_the_sst_fill(masked):
     assert torch.all(physical[:, 1] == 12.0)
     ocean = torch.as_tensor(state_masks.state_mask("ocean"))
     assert torch.all(physical[:, 2][..., ocean] == 280.0)
-    land_value = state_masks.domain_fill("sst") if masked else 280.0
-    assert torch.all(physical[:, 2][..., ~ocean] == land_value)
+    if masked:  # NaN over land, as in ERA5
+        assert torch.all(torch.isnan(physical[:, 2][..., ~ocean]))
+    else:
+        assert torch.all(physical[:, 2][..., ~ocean] == 280.0)
 
 
 def test_to_physical_clips_bounded_channels():

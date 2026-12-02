@@ -21,7 +21,7 @@ sibling channel, and both are exact inverses where a transform is invertible.
 from __future__ import annotations
 
 import dataclasses
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 import numpy as np
 import torch
@@ -152,8 +152,10 @@ def restore_fill(
     mask_file: str,
     pixel_order: str | None = None,
     channel_axis: int = -3,
+    fill: Mapping[str, float] | None = None,
 ) -> Array:
-    """Re-impose the loader's fill outside each masked channel's domain.
+    """Re-impose the loader's fill outside each masked channel's domain; ``fill`` overrides
+    the value per channel.
 
     A masked channel is unconstrained where it was not scored, so without this
     the region carries whatever the network emitted. The mask broadcasts over
@@ -175,6 +177,6 @@ def restore_fill(
         take = [slice(None)] * out.ndim
         take[channel_axis] = _index(channels, channel)
         sub = out[tuple(take)]
-        sub[..., ~valid] = domain_fill(channel)
+        sub[..., ~valid] = (fill or {}).get(channel, domain_fill(channel))
         out[tuple(take)] = sub
     return out

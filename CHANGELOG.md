@@ -16,6 +16,8 @@ All notable changes are documented in this file. The format is based on
 
 ### Changed
 
+- `DAModel.to_physical` (the analyses `load_da_model` returns) gives NaN for `sst` over land,
+  as ERA5 does, instead of the training loader's fill of 290 K.
 - Training recipes are modules in `healda.training.recipes` (`check`, `init_network`,
   `build_optimizer`, `lr_scale`); `adamw` is the former built-in AdamW path, unchanged.
   Resuming with a different recipe than the checkpoint's is an error. Inference
