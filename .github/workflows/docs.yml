@@ -5,14 +5,14 @@
 # repository it also publishes the site into the gh-pages branch with mike, which
 # GitHub Pages serves (Settings -> Pages -> Source: Deploy from a branch, gh-pages, /):
 # the default branch as the "main" version, and a release tag X.Y.Z as version X.Y.Z
-# with the alias "latest", which becomes the default.
+# with the alias "latest", which becomes the default. The release workflow runs this
+# one on the tag it creates; to republish a release, run it by hand on that tag.
 
 name: docs
 
 on:
   push:
     branches: [main]
-    tags: ["[0-9]+.[0-9]+.[0-9]+"]
   pull_request:
   workflow_dispatch:
 

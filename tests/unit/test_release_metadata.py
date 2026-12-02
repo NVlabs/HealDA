@@ -1,13 +1,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import importlib.util
 import re
-import tomllib
 from pathlib import Path
 
-import healda
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("release", REPO / "ci" / "release.py")
+release = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release)
 
 
 def _citation_field(name: str) -> str | None:
@@ -15,18 +18,44 @@ def _citation_field(name: str) -> str | None:
     return match.group(1).strip() if match else None
 
 
-def test_versions_agree():
-    version = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
-    assert _citation_field("version") == version
-    assert healda.__version__ == version
-
-
-def test_release_version_has_dated_changelog_section():
-    version = healda.__version__
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        return
+def test_citation_names_the_latest_release():
     changelog = (REPO / "CHANGELOG.md").read_text()
-    match = re.search(rf"^## \[{re.escape(version)}\] - (\S+)$", changelog, re.M)
-    assert match, f"CHANGELOG.md has no ## [{version}] section"
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", match.group(1)), match.group(1)
-    assert _citation_field("date-released") == match.group(1)
+    match = re.search(r"^## \[(\d+\.\d+\.\d+)\] - (\S+)$", changelog, re.M)
+    if match is None:
+        assert _citation_field("version") is None
+        return
+    assert _citation_field("version") == match.group(1)
+    assert _citation_field("date-released") == match.group(2)
+
+
+def test_cut_changelog():
+    text = (
+        "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- b\n\n### Changed\n\n"
+        "### Fixed\n\n- c\n\n## [0.1.0] - 2026-01-01\n\n### Added\n\n- a\n"
+    )
+    cut, notes = release.cut_changelog(text, "0.2.0", "2026-02-01")
+    assert notes == "### Added\n\n- b\n\n### Fixed\n\n- c\n"
+    assert cut == (
+        "# Changelog\n\n"
+        + release.UNRELEASED
+        + "## [0.2.0] - 2026-02-01\n\n"
+        + notes
+        + "\n## [0.1.0] - 2026-01-01\n\n### Added\n\n- a\n"
+    )
+    for version in ("0.1.0", "0.0.9", "v0.2.0", "0.2"):
+        with pytest.raises(ValueError):
+            release.cut_changelog(text, version, "2026-02-01")
+    with pytest.raises(ValueError, match="no entries"):
+        release.cut_changelog(cut, "0.3.0", "2026-03-01")
+
+
+def test_set_citation():
+    text = "title: HealDA\nlicense: Apache-2.0\n"
+    once = release.set_citation(text, "0.1.0", "2026-01-01")
+    assert (
+        once
+        == "title: HealDA\nversion: 0.1.0\ndate-released: 2026-01-01\nlicense: Apache-2.0\n"
+    )
+    assert release.set_citation(once, "0.2.0", "2026-02-01") == once.replace(
+        "0.1.0", "0.2.0"
+    ).replace("2026-01-01", "2026-02-01")

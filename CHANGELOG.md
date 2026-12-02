@@ -17,8 +17,11 @@ All notable changes are documented in this file. The format is based on
   YAML read as a string (`1e-4`, `1.0e5`) with a hint.
 - MkDocs documentation site with an API reference, built by the `docs` workflow and
   published to GitHub Pages with mike; `make docs` and `make docs-serve`.
-- A release tag `X.Y.Z` creates the GitHub release from its `CHANGELOG.md` section and
-  publishes the documentation as version `X.Y.Z`, aliased `latest`.
+- Releases are made by the `release` workflow, run by hand with a version `X.Y.Z`: it
+  dates this file's `[Unreleased]` section as `[X.Y.Z]`, tags the commit `X.Y.Z`, creates
+  the GitHub release from that section and publishes the documentation as version
+  `X.Y.Z`, aliased `latest`. The package version comes from the tag: `X.Y.Z` on it,
+  `X.Y.(Z+1).devN+g<hash>` after it.
 - README badges and `CITATION.cff`.
 - `scripts/etl/era5/`: the ERA5 hourly HDF5 year-file ETL (build, verify, thin, split, ARCO
   ERA5T), run as `python -m scripts.etl.era5.<step>` from the repository root;

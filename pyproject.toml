@@ -1,6 +1,6 @@
 [project]
 name = "healda"
-version = "0.1.0a0"
+dynamic = ["version"]
 description = "Training workflows and reusable components for HealDA data assimilation"
 readme = "README.md"
 license = "Apache-2.0"
@@ -76,8 +76,18 @@ etl = [
 ]
 
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.27", "hatch-vcs>=0.4"]
 build-backend = "hatchling.build"
+
+# The version comes from the latest X.Y.Z tag (RELEASING.md): 0.1.0 on the tag, and
+# 0.1.1.devN+g<sha> N commits after it.
+[tool.hatch.version]
+source = "vcs"
+fallback-version = "0.0.0"
+raw-options = { scm = { git = { describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "[0-9]*.[0-9]*.[0-9]*"] } } }
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.uv.sources]
 earth2grid = { git = "https://github.com/NVlabs/earth2grid.git", rev = "11dcf1b0787a7eb6a8497a3a5a5e1fdcc31232d3" }
