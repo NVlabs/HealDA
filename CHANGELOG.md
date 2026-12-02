@@ -8,6 +8,18 @@ All notable changes are documented in this file. The format is based on
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+## [0.1.0] - 2026-12-02
+
+### Added
+
 - Training presets as YAML: `src/healda/configs/loops/<name>.yaml`, one file per preset
   naming the preset it `extends`, the fields it changes and its aliases, loaded into
   `healda.cli.train.LOOPS` by `healda.training.presets`. `healda-train --config` takes a
