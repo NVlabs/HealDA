@@ -64,6 +64,10 @@ Issues = "https://github.com/NVlabs/HealDA/issues"
 cutedsl = [
     "nvidia-cutlass-dsl[cu13]>=4.7.0",
 ]
+# The Muon training recipe (NorMuon); not needed for inference or AdamW training.
+muon = [
+    "dion",
+]
 # Only reached by attention_backend="te". 2.15.0 needs a newer cuBLAS than resolves
 # here; 2.14.0 is what the container runs.
 transformer-engine = [
@@ -92,6 +96,7 @@ cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true 
 [tool.uv.sources]
 earth2grid = { git = "https://github.com/NVlabs/earth2grid.git", rev = "11dcf1b0787a7eb6a8497a3a5a5e1fdcc31232d3" }
 earth2studio = { git = "https://github.com/NVIDIA/earth2studio.git" }
+dion = { git = "https://github.com/microsoft/dion.git", rev = "7692479288f928a3d61d1cc58137b4dbe4f71000" }
 
 
 [dependency-groups]

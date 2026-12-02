@@ -54,6 +54,15 @@ uv pip install -e .
 healda-train --help
 ```
 
+Training HealDA v2 uses the Muon optimizer, from Microsoft's `dion`:
+
+```bash
+uv sync --extra muon
+```
+
+`healda-train` stops at startup when it is missing. Inference does not
+need it.
+
 For training on Blackwell GPUs (compute capability 10.0 and newer), install the CuTe DSL
 attention kernels. They are optional, but a significant speed-up (2-3x on the attention
 kernels), and the 0.25 degree recipe requests them:
@@ -83,20 +92,25 @@ the model, including where your own observations can enter it.
 
 ## Training
 
+**Start new training runs from the `v2-nnja-latlon-muon` preset**, the recipe of HealDA v2,
+our best model.
+
 `healda-train` is the packaged entry point. Training recipes are named presets:
 one YAML file per preset in `src/healda/configs/loops/`. Each file names the preset
 it `extends` and lists only the fields it changes, so the chain from the base recipe
-to the v2 checkpoint (`v2-nnja-latlon-dense`) reads as a few differences per step;
-`aliases` are other names a preset answers to. `--config` takes a preset name or the
+to HealDA v2 reads as a few differences per step. `aliases` are other names a preset
+answers to. `--config` takes a preset name or the
 path of a YAML file; `--name` names the run directory and defaults to the preset or
 file name. A `--name` alone that is a preset still selects it; one that is not falls
 back to the nested `--loop.*` options, which expose the underlying dataclasses (option
 names retain underscores).
 
+### New experiments
+
 A new experiment is a file that extends a preset:
 
 ```yaml
-extends: v2-nnja-latlon-dense
+extends: v2-nnja-latlon-muon
 loop:
   lr: 1.0e-4
   obs_config:

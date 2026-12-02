@@ -12,7 +12,8 @@ from typing import Any
 # name -> object exposing get_dataset / get_batch_info / ObsDataset
 DATASET_PROVIDERS: dict[str, Any] = {}
 
-# name -> object exposing init_network / build_optimizer / lr_scale
+# name -> module exposing check / init_network / build_optimizer / lr_scale
+# (healda.training.recipes)
 RECIPE_PROVIDERS: dict[str, Any] = {}
 
 

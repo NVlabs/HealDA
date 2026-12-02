@@ -113,9 +113,10 @@ validity bounds and its normalization statistics all ship with the package.
 
 ## Matching a trained checkpoint
 
-The v2 checkpoint was trained on the NNJA archive, built from the
-NNJA BUFR feeds, with the `v2-nnja-latlon-dense` configuration in
-`healda/cli/train.py`. Settings named below take that configuration's values, among them:
+The v2 checkpoint was trained on the NNJA archive, built from the NNJA BUFR feeds. The
+shipped preset `v2-nnja-latlon-muon` (`src/healda/configs/loops/`) reproduces its
+configuration; its observation settings are those of `v2-nnja-latlon-dense`, which it
+extends. Settings named below take that configuration's values, among them:
 
 - Satellite sounders are thinned at HEALPix level 7, `nnja_sat_thin_hpx_level`.
 - Satellite winds are thinned at HEALPix level 6, `nnja_satwnd_thin_hpx_level`.

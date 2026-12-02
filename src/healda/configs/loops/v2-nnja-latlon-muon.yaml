@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# HealDA v2: the dense 0.25 degree model trained with NorMuon + AdamW (the `muon` recipe,
+# healda.training.recipes.muon) on a warmup-stable-decay schedule: 10k images of warmup,
+# flat lr to 1,016,840 images, then a 1 - sqrt decay over 152k images to 1% of the peak,
+# stopping at 1,168,840: the schedule of the released checkpoint, training-state-001168840.
+# Needs dion (see the recipe module).
+aliases: []
+extends: v2-nnja-latlon-dense
+loop:
+  recipe: muon
+  recipe_args:
+    lr_schedule: wsd
+  flat_imgs: 1006840
+  decay_imgs: 152000
+  stop_nimg: 1168840

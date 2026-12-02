@@ -81,3 +81,13 @@ def test_loop_stops_at_stop_nimg(tmp_path):
     # A launch that resumes at stop_nimg exits without training.
     loop._train()
     assert loop.cur_nimg == 7
+
+
+def test_setup_for_inference_builds_no_optimizer(tmp_path):
+    class NoOptimizer(MockLoop):
+        def get_optimizer(self, parameters):
+            raise AssertionError("an inference setup built an optimizer")
+
+    loop = NoOptimizer(tmp_path.as_posix(), batch_gpu=1)
+    loop.setup(train=False)
+    assert loop.optimizer is None

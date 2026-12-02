@@ -498,8 +498,9 @@ def _run_in_temporary_directory(tmpdir):
 
     # Setup the loop (creates network with proper parallelism/fsdp). The scoring dataset
     # is built below, so setup()'s train/val loaders are unused and their years may be absent.
+    # train=False: the checkpoint fills the network, so no training recipe or optimizer.
     loop.setup_datasets = False
-    loop.setup()
+    loop.setup(train=False)
 
     dist.print0(f"Loading checkpoint from {args.checkpoint_path}")
     dist.print0(f"  FSDP: {loop.fsdp}")

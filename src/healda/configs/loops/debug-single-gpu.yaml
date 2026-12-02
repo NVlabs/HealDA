@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# End-to-end training smoke test of HealDA v2 at reduced depth and time length 1,
+# End-to-end training smoke test of HealDA v2 (Muon) at reduced depth and time length 1,
 # on one GPU.
 aliases: []
-extends: v2-nnja-latlon-dense
+extends: v2-nnja-latlon-muon
 loop:
   batch_size: 1
   total_ticks: 1

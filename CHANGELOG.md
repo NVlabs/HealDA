@@ -8,8 +8,18 @@ All notable changes are documented in this file. The format is based on
 
 ### Added
 
+- Muon optimizer training recipe (`healda.training.recipes.muon`, preset
+  `v2-nnja-latlon-muon`; `uv sync --extra muon` for `dion`). More sample efficient than
+  AdamW, with lower ERA5 validation loss: it matches the AdamW-trained HealDA v2 with about
+  8x fewer samples (242k plus a 36k-sample cooldown), and further training improves it.
+  HealDA v2 retrained with it extends Z500 forecast skill by about 2 h.
+
 ### Changed
 
+- Training recipes are modules in `healda.training.recipes` (`check`, `init_network`,
+  `build_optimizer`, `lr_scale`); `adamw` is the former built-in AdamW path, unchanged.
+  Resuming with a different recipe than the checkpoint's is an error. Inference
+  (`loop.setup(train=False)`) uses no recipe.
 - The `release` workflow refuses a changelog section whose list a blank line splits.
 
 ### Deprecated

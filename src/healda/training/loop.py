@@ -352,12 +352,12 @@ class TrainingLoopBase(abc.ABC):
         ) as checkpoint:
             self._load_net_state(checkpoint, require_all)
             gc.collect()
-            if optimizer and self.optimizer is not None:
-                self._load_optimizer_state(checkpoint)
-
             loop_json = checkpoint.read_loop_json()
             if loop_json is None:
                 raise ValueError(f"{resume_state_dump} has no loop.json")
+            if optimizer and self.optimizer is not None:
+                self._check_same_recipe(json.loads(loop_json), resume_state_dump)
+                self._load_optimizer_state(checkpoint)
             old_loop = self.loads(loop_json)
 
             # Restore iterator state if available (for backward compatibility)
@@ -731,7 +731,23 @@ class TrainingLoopBase(abc.ABC):
             fields.pop("device", None)
             f.write(self.dumps())
 
-    def setup(self):
+    def _check_same_recipe(self, saved: dict, path) -> None:
+        recipe = getattr(self, "recipe", None)
+        if recipe is None:
+            return
+        before = (saved.get("recipe") or "adamw", saved.get("recipe_args") or {})
+        now = (recipe, self.recipe_args)
+        if before != now:
+            raise ValueError(
+                f"{path} trained with recipe {before}, this run uses {now}: its optimizer "
+                "state does not carry over. Start a new run with finetune_from instead."
+            )
+
+    def setup(self, train: bool = True):
+        """Build everything a run needs. ``train=False`` (inference) builds the network
+        only as the checkpoint will fill it: no training init, no optimizer, so loading
+        never needs the training recipe."""
+        self.train_setup = train
         # device must be set before setup_logs(): the metrics Logger pins step
         # metrics to it so the distributed all_gather runs on the NCCL group.
         self.device = self.device or torch.device("cuda", torch.cuda.current_device())
@@ -754,7 +770,10 @@ class TrainingLoopBase(abc.ABC):
         self._setup_datasets()
         self._setup_networks()
         self.print_network_info(self.net, self.device)
-        self._setup_optimizer()
+        if train:
+            self._setup_optimizer()
+        else:
+            self.optimizer = None
         self._state_checkpoint_handler = CheckpointHandler(self.run_dir)
         self._snapshot_checkpoint_handler = CheckpointHandler(
             self.run_dir, "network-snapshot-{}.checkpoint"

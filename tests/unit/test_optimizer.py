@@ -9,9 +9,9 @@ from torch import nn
 from healda.cli.train import LOOPS
 
 
-def test_adamw_without_a_recipe():
+def test_dense_preset_trains_with_adamw():
     loop = LOOPS["v2-nnja-latlon-dense"]
-    assert loop.recipe is None
+    assert loop.recipe == "adamw"
     net = nn.ModuleDict(
         {
             "blocks": nn.Linear(16, 16),

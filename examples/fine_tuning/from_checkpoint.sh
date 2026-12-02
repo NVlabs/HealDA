@@ -13,7 +13,7 @@ set -euo pipefail
 : "${BASE_CHECKPOINT:?set the v2 training-state checkpoint}"
 
 OUTPUT_DIR="${OUTPUT_DIR:-./fine-tuning-runs}"
-RUN_NAME="${RUN_NAME:-v2-nnja-latlon-dense}"
+RUN_NAME="${RUN_NAME:-v2-nnja-latlon-muon}"
 
 torchrun --standalone --nproc-per-node=8 \
   -m healda.cli.train \

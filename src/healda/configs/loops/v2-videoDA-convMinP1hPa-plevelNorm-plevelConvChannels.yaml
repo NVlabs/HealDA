@@ -113,8 +113,8 @@ loop:
   condition_on_target_dropout: 0.5
   model_channels: 256
   opt: adamw
-  recipe: null
-  recipe_args: null
+  recipe: adamw
+  recipe_args: {}
   adam_impl: auto
   adam_eps: 1.0e-08
   adam_beta2: 0.95

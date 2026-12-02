@@ -31,11 +31,7 @@ from healda.config.models import (
     ir_preset_name,
     migrate_obs_config_fields,
 )
-from healda.training.providers import (
-    DATASET_PROVIDERS,
-    dataset_provider,
-    recipe_provider,
-)
+from healda.training.providers import DATASET_PROVIDERS, dataset_provider
 from healda.utils import signals
 from healda.utils.parsing import parse_args, parse_dict
 from healda.datasets.base import BatchInfo, NormalizationStats, TimeUnit, VariableConfig
@@ -69,6 +65,7 @@ from healda.datasets.samplers import RestartableDistributedSampler
 from healda.training import step as training_step
 from healda.training.channel_weights import load_channel_weights
 from healda.training import loop
+from healda.training.recipes import recipe_provider
 from healda.utils.visualization import visualize
 from healda.training import distributed_checkpoint
 from healda.models import dit
@@ -276,14 +273,9 @@ class TrainingLoop(loop.TrainingLoopBase):
     # model configuration
     model_channels: int = 256
     opt: str = "adamw"
-    # Name in RECIPE_PROVIDERS. A recipe initialises the network for training, sets the lr
-    # schedule and builds the optimizer; recipe_args are its keyword arguments. None trains
-    # with `opt` on the loop's cosine schedule.
-    recipe: str | None = None
-    recipe_args: Any = None
-    # AdamW kernel impl: "auto" picks per GPU arch (fused on Hopper/sm_9x,
-    # foreach on Blackwell/sm_10x where fused AdamW is ~3x slower). Override
-    # with "fused" or "foreach" to force.
+    recipe: str = "adamw"
+    recipe_args: dict[str, Any] = dataclasses.field(default_factory=dict)
+    # AdamW kernel impl: "foreach", else fused.
     adam_impl: str = "auto"
     adam_eps: float = 1e-8
     adam_beta2: float = 0.95
@@ -642,6 +634,13 @@ class TrainingLoop(loop.TrainingLoopBase):
             )
             self._load_wandb_id()
         else:
+            if optimizer and self.optimizer is not None:
+                saved = {}
+                sidecar = os.path.join(resume_state_dump, "metadata.json")
+                if os.path.isfile(sidecar):
+                    with open(sidecar) as f:
+                        saved = json.load(f)
+                self._check_same_recipe(saved, resume_state_dump)
             metadata = distributed_checkpoint.load(
                 resume_state_dump,
                 self.net,
@@ -682,6 +681,8 @@ class TrainingLoop(loop.TrainingLoopBase):
             samples_processed_this_epoch_per_rank=self.samples_processed_this_epoch_per_rank,
             wandb_id=self.wandb_id,
             model_config=json.loads(self.model_config.dumps()),
+            recipe=self.recipe,
+            recipe_args=self.recipe_args,
         )
         distributed_checkpoint.save(
             path,
@@ -779,7 +780,10 @@ class TrainingLoop(loop.TrainingLoopBase):
             return self._device_mesh["data"]
         return self._device_mesh["data", "time"]
 
-    def setup(self):
+    def setup(self, train: bool = True):
+        if train:
+            # Before any data loads: a missing optimizer package or bad recipe_args.
+            self.training_recipe().check(self.recipe_args)
         if (
             self.obs_config.nnja_dropout_scope in ("sample", "frame")
             and self.time_parallel > 1
@@ -805,7 +809,7 @@ class TrainingLoop(loop.TrainingLoopBase):
             ],
             mesh_dim_names=["data", "time", "space"],
         )
-        super().setup()
+        super().setup(train=train)
         # Only wire the space/time groups when those dims are real: a
         # size-1 group would otherwise route single-GPU forward through the
         # shard_t / all_to_all path (dit gates on `_parallel_group is not None`).
@@ -1302,6 +1306,10 @@ class TrainingLoop(loop.TrainingLoopBase):
             raise ValueError("features_v2=False checkpoints are no longer supported")
 
         fields = _migrate_latlon_fields(fields)
+        # Older loop.json files hold null here; the defaults apply.
+        for key in ("recipe", "recipe_args"):
+            if key in fields and fields[key] is None:
+                del fields[key]
         return parse_dict(cls, fields)
 
     @property
@@ -1450,8 +1458,8 @@ class TrainingLoop(loop.TrainingLoopBase):
     def _setup_networks(self):
         torch.manual_seed(self.seed)
         net = self.get_network()
-        if self.recipe:
-            recipe_provider(self.recipe).init_network(net, self.recipe_args or {})
+        if self.train_setup:
+            self.training_recipe().init_network(net, self.recipe_args)
         net.train()
         net.requires_grad_(True)
         net.to(self.device)
@@ -1507,81 +1515,16 @@ class TrainingLoop(loop.TrainingLoopBase):
         else:
             self.ddp = self.net
 
+    def training_recipe(self):
+        return recipe_provider(self.recipe)
+
     def lr_scale(self, cur_nimg):
-        if self.recipe:
-            return recipe_provider(self.recipe).lr_scale(
-                self, cur_nimg, self.recipe_args or {}
-            )
-        return super().lr_scale(cur_nimg)
+        return self.training_recipe().lr_scale(self, cur_nimg, self.recipe_args)
 
     def get_optimizer(self, named_parameters):
-        named_params = list(named_parameters)
-        if self.recipe:
-            return recipe_provider(self.recipe).build_optimizer(
-                self, named_params, self.recipe_args or {}
-            )
-        # Separate the obs embedding and transformer parameters to apply
-        # lower learning rate to the obs embedding
-        obs_param_prefix = "embed_v2_patch"
-
-        def _get_param_groups(params, lr):
-            if self.weight_decay_biases:
-                return ({"params": params, "lr": lr, "base_lr": lr},)
-
-            weights, biases = [], []
-
-            for param in params:
-                if param.ndim > 1:
-                    weights.append(param)
-                else:
-                    biases.append(param)
-
-            return [
-                {
-                    "params": weights,
-                    "lr": lr,
-                    "base_lr": lr,
-                    "weight_decay": self.weight_decay,
-                },
-                {"params": biases, "lr": lr, "base_lr": lr, "weight_decay": 0.0},
-            ]
-
-        xfmr_params, obs_params = [], []
-        for name, param in named_params:
-            if name.startswith(obs_param_prefix):
-                obs_params.append(param)
-            else:
-                xfmr_params.append(param)
-
-        param_groups = []
-        if xfmr_params:
-            param_groups.extend(_get_param_groups(xfmr_params, self.lr))
-        if obs_params:
-            param_groups.extend(_get_param_groups(obs_params, self.lr_obs))
-
-        adam_kwargs = self._select_adam_kwargs()
-        if self.opt == "adamw":
-            return torch.optim.AdamW(
-                param_groups,
-                betas=(0.9, self.adam_beta2),
-                eps=self.adam_eps,
-                weight_decay=self.weight_decay,
-                **adam_kwargs,
-            )
-        else:
-            return torch.optim.Adam(
-                param_groups,
-                betas=(0.9, self.adam_beta2),
-                eps=self.adam_eps,
-                **adam_kwargs,
-            )
-
-    def _select_adam_kwargs(self):
-        choice = self.adam_impl
-        if choice == "foreach":
-            return {"foreach": True}
-        # fused is now faster on B300 too.
-        return {"fused": True}
+        return self.training_recipe().build_optimizer(
+            self, list(named_parameters), self.recipe_args
+        )
 
     def get_loss_fn(self):
         return None
