@@ -19,6 +19,21 @@ analyses (ERA5) is in `scripts/etl/` ([`docs/etl.md`](docs/etl.md)).
 
 📖 [arXiv (v1)](https://arxiv.org/abs/2601.17636) 📦 [Checkpoints](https://huggingface.co/nvidia/healda-v2) 📚 [Documentation](https://nvlabs.github.io/HealDA/)
 
+## Checkpoint
+
+**Use `healda_v2_muon.checkpoint`** from
+[`nvidia/healda-v2`](https://huggingface.co/nvidia/healda-v2) for inference and
+fine-tuning. It is HealDA v2 trained with a Muon optimizer based recipe.
+`healda_v2.checkpoint` is the earlier, AdamW-trained release.
+
+```bash
+hf download nvidia/healda-v2 healda_v2_muon.checkpoint \
+  --revision e6a7ed5ef168c9d681a46b1e46644884829f923c --local-dir ./checkpoints
+```
+
+In Earth2Studio, load it with
+`HealDAv2.load_model(package, checkpoint_name="healda_v2_muon.checkpoint")`.
+
 ## Inference
 
 The simplest way to run HealDA v2 is Earth2Studio's `HealDAv2`; see the
