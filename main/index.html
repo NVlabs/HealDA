@@ -334,6 +334,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#checkpoint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoint
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#inference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -377,6 +388,17 @@
   
     <nav class="md-nav" aria-label="Training">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#new-experiments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        New experiments
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#resume-and-fine-tune" class="md-nav__link">
@@ -711,6 +733,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#checkpoint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoint
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#inference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -754,6 +787,17 @@
   
     <nav class="md-nav" aria-label="Training">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#new-experiments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        New experiments
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#resume-and-fine-tune" class="md-nav__link">
@@ -874,6 +918,16 @@ distributed training, inference, and data loaders for observations and target
 analysis states. The ETL code that produces the training observations (NNJA) and target
 analyses (ERA5) is in <code>scripts/etl/</code> (<a href="etl/"><code>docs/etl.md</code></a>).</p>
 <p>📖 <a href="https://arxiv.org/abs/2601.17636">arXiv (v1)</a> 📦 <a href="https://huggingface.co/nvidia/healda-v2">Checkpoints</a> 📚 <a href="https://nvlabs.github.io/HealDA/">Documentation</a></p>
+<h2 id="checkpoint">Checkpoint<a class="headerlink" href="#checkpoint" title="Permanent link">&para;</a></h2>
+<p><strong>Use <code>healda_v2_muon.checkpoint</code></strong> from
+<a href="https://huggingface.co/nvidia/healda-v2"><code>nvidia/healda-v2</code></a> for inference and
+fine-tuning. It is HealDA v2 trained with a Muon optimizer based recipe.
+<code>healda_v2.checkpoint</code> is the earlier, AdamW-trained release.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>hf<span class="w"> </span>download<span class="w"> </span>nvidia/healda-v2<span class="w"> </span>healda_v2_muon.checkpoint<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span>--revision<span class="w"> </span>e6a7ed5ef168c9d681a46b1e46644884829f923c<span class="w"> </span>--local-dir<span class="w"> </span>./checkpoints
+</code></pre></div>
+<p>In Earth2Studio, load it with
+<code>HealDAv2.load_model(package, checkpoint_name="healda_v2_muon.checkpoint")</code>.</p>
 <h2 id="inference">Inference<a class="headerlink" href="#inference" title="Permanent link">&para;</a></h2>
 <p>The simplest way to run HealDA v2 is Earth2Studio's <code>HealDAv2</code>; see the
 <a href="https://github.com/NVIDIA/earth2studio/blob/main/examples/05_data_assimilation/04_healda_v2.py">HealDA v2 example</a>.
@@ -892,18 +946,23 @@ on four GB300 GPUs (<code>--time-parallel 4</code>); see
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <p>HealDA requires Python 3.11 or newer, PyTorch with CUDA support, and a compatible
 GPU software stack.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>sync
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>uv<span class="w"> </span>run<span class="w"> </span>healda-train<span class="w"> </span>--help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>sync
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>uv<span class="w"> </span>run<span class="w"> </span>healda-train<span class="w"> </span>--help
 </code></pre></div>
 <p>For an editable environment:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>healda-train<span class="w"> </span>--help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>healda-train<span class="w"> </span>--help
 </code></pre></div>
+<p>Training HealDA v2 uses the Muon optimizer, from Microsoft's <code>dion</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>sync<span class="w"> </span>--extra<span class="w"> </span>muon
+</code></pre></div>
+<p><code>healda-train</code> stops at startup when it is missing. Inference does not
+need it.</p>
 <p>For training on Blackwell GPUs (compute capability 10.0 and newer), install the CuTe DSL
 attention kernels. They are optional, but a significant speed-up (2-3x on the attention
 kernels), and the 0.25 degree recipe requests them:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>sync<span class="w"> </span>--extra<span class="w"> </span>cutedsl<span class="w">        </span><span class="c1"># or: uv pip install -e &#39;.[cutedsl]&#39;</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cutlass.cute&quot;</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>sync<span class="w"> </span>--extra<span class="w"> </span>cutedsl<span class="w">        </span><span class="c1"># or: uv pip install -e &#39;.[cutedsl]&#39;</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cutlass.cute&quot;</span>
 </code></pre></div>
 <p>Without them, or on older GPUs, training falls back to slower Triton and einsum
 implementations.</p>
@@ -920,23 +979,26 @@ must satisfy to match a trained checkpoint, and the
 <a href="observations/#observation-pipeline">observation pipeline</a> from raw observations to
 the model, including where your own observations can enter it.</p>
 <h2 id="training">Training<a class="headerlink" href="#training" title="Permanent link">&para;</a></h2>
+<p><strong>Start new training runs from the <code>v2-nnja-latlon-muon</code> preset</strong>, the recipe of HealDA v2,
+our best model.</p>
 <p><code>healda-train</code> is the packaged entry point. Training recipes are named presets:
 one YAML file per preset in <code>src/healda/configs/loops/</code>. Each file names the preset
 it <code>extends</code> and lists only the fields it changes, so the chain from the base recipe
-to the v2 checkpoint (<code>v2-nnja-latlon-dense</code>) reads as a few differences per step;
-<code>aliases</code> are other names a preset answers to. <code>--config</code> takes a preset name or the
+to HealDA v2 reads as a few differences per step. <code>aliases</code> are other names a preset
+answers to. <code>--config</code> takes a preset name or the
 path of a YAML file; <code>--name</code> names the run directory and defaults to the preset or
 file name. A <code>--name</code> alone that is a preset still selects it; one that is not falls
 back to the nested <code>--loop.*</code> options, which expose the underlying dataclasses (option
 names retain underscores).</p>
+<h3 id="new-experiments">New experiments<a class="headerlink" href="#new-experiments" title="Permanent link">&para;</a></h3>
 <p>A new experiment is a file that extends a preset:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">extends</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v2-nnja-latlon-dense</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nt">loop</span><span class="p">:</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">lr</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.0e-4</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nt">obs_config</span><span class="p">:</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span><span class="nt">nnja_wind_dropout</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nt">extends</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v2-nnja-latlon-muon</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nt">loop</span><span class="p">:</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">lr</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.0e-4</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="nt">obs_config</span><span class="p">:</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">    </span><span class="nt">nnja_wind_dropout</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>healda-train<span class="w"> </span>--config<span class="w"> </span>my-preset.yaml<span class="w"> </span>--verbose<span class="w">   </span><span class="c1"># run directory my-preset</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>healda-train<span class="w"> </span>--config<span class="w"> </span>my-preset.yaml<span class="w"> </span>--verbose<span class="w">   </span><span class="c1"># run directory my-preset</span>
 </code></pre></div>
 <p><code>--verbose</code> prints the resolved loop, every field, in the same YAML form. Write floats
 with a decimal point and a signed exponent (<code>2.0e-4</code>, <code>1.0e+5</code>): YAML reads <code>2e-4</code> and
@@ -944,13 +1006,13 @@ with a decimal point and a signed exponent (<code>2.0e-4</code>, <code>1.0e+5</c
 are errors too. The file is read on every launch, so editing it between segments of one
 run changes that run.</p>
 <p>Set paths through environment variables or a <code>.env</code> file:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ERA5_HOURLY_ROOT</span><span class="o">=</span>/data/era5_hourly/<span class="w">            </span><span class="c1"># 0.25 degree ERA5 HDF5 year files</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ERA5_HOURLY_EXT_ROOT</span><span class="o">=</span>/data/era5_hourly_ext/<span class="w">     </span><span class="c1"># &lt;variable&gt;/&lt;year&gt;.h5</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">NNJA_ROOT</span><span class="o">=</span>/data/nnja/
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="nb">export</span><span class="w"> </span><span class="nv">CHECKPOINT_ROOT</span><span class="o">=</span>/runs
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>torchrun<span class="w"> </span>--standalone<span class="w"> </span>--nproc-per-node<span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span>-m<span class="w"> </span>healda.cli.train<span class="w"> </span>--name<span class="w"> </span>debug-single-gpu<span class="w"> </span>--output_dir<span class="w"> </span>/runs
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ERA5_HOURLY_ROOT</span><span class="o">=</span>/data/era5_hourly/<span class="w">            </span><span class="c1"># 0.25 degree ERA5 HDF5 year files</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ERA5_HOURLY_EXT_ROOT</span><span class="o">=</span>/data/era5_hourly_ext/<span class="w">     </span><span class="c1"># &lt;variable&gt;/&lt;year&gt;.h5</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">NNJA_ROOT</span><span class="o">=</span>/data/nnja/
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="nb">export</span><span class="w"> </span><span class="nv">CHECKPOINT_ROOT</span><span class="o">=</span>/runs
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>torchrun<span class="w"> </span>--standalone<span class="w"> </span>--nproc-per-node<span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">  </span>-m<span class="w"> </span>healda.cli.train<span class="w"> </span>--name<span class="w"> </span>debug-single-gpu<span class="w"> </span>--output_dir<span class="w"> </span>/runs
 </code></pre></div>
 <p><code>debug-single-gpu</code> is a quick check: the v2 model at reduced depth and time length 1,
 on one GPU. It needs the <a href="#etld-data">ETL'd data</a>. See
@@ -959,8 +1021,8 @@ on one GPU. It needs the <a href="#etld-data">ETL'd data</a>. See
 <p>Reusing the same <code>--output_dir</code> and <code>--name</code> automatically resumes the newest
 valid <code>training-state-*.checkpoint</code> in that run directory. An alternate run can
 be searched with <code>--resume_dir</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>healda-train<span class="w"> </span>--name<span class="w"> </span>debug-single-gpu<span class="w"> </span>--output_dir<span class="w"> </span>/runs<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span>--resume_dir<span class="w"> </span>/runs/previous-run
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>healda-train<span class="w"> </span>--name<span class="w"> </span>debug-single-gpu<span class="w"> </span>--output_dir<span class="w"> </span>/runs<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span>--resume_dir<span class="w"> </span>/runs/previous-run
 </code></pre></div>
 <p><code>--finetune_from</code> initializes model weights from a checkpoint only when no
 resumable checkpoint is found. Optimizer and iterator state are not restored by

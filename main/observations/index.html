@@ -979,9 +979,10 @@ sensor. Each field's metadata <code>description</code> gives its unit and meanin
 <p>An NNJA run needs only <code>NNJA_ROOT</code>. The conventional channel vocabulary, its
 validity bounds and its normalization statistics all ship with the package.</p>
 <h2 id="matching-a-trained-checkpoint">Matching a trained checkpoint<a class="headerlink" href="#matching-a-trained-checkpoint" title="Permanent link">&para;</a></h2>
-<p>The v2 checkpoint was trained on the NNJA archive, built from the
-NNJA BUFR feeds, with the <code>v2-nnja-latlon-dense</code> configuration in
-<code>healda/cli/train.py</code>. Settings named below take that configuration's values, among them:</p>
+<p>The v2 checkpoint was trained on the NNJA archive, built from the NNJA BUFR feeds. The
+shipped preset <code>v2-nnja-latlon-muon</code> (<code>src/healda/configs/loops/</code>) reproduces its
+configuration; its observation settings are those of <code>v2-nnja-latlon-dense</code>, which it
+extends. Settings named below take that configuration's values, among them:</p>
 <ul>
 <li>Satellite sounders are thinned at HEALPix level 7, <code>nnja_sat_thin_hpx_level</code>.</li>
 <li>Satellite winds are thinned at HEALPix level 6, <code>nnja_satwnd_thin_hpx_level</code>.</li>
