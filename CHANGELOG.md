@@ -10,6 +10,8 @@ All notable changes are documented in this file. The format is based on
 
 ### Changed
 
+- README and citation point to the HealDA v2 paper.
+
 ### Deprecated
 
 ### Removed

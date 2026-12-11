@@ -17,7 +17,7 @@ distributed training, inference, and data loaders for observations and target
 analysis states. The ETL code that produces the training observations (NNJA) and target
 analyses (ERA5) is in `scripts/etl/` ([`docs/etl.md`](docs/etl.md)).
 
-📖 [arXiv (v1)](https://arxiv.org/abs/2601.17636) 📦 [Checkpoints](https://huggingface.co/nvidia/healda-v2) 📚 [Documentation](https://nvlabs.github.io/HealDA/)
+📖 [Paper: HealDA v2](https://arxiv.org/abs/2612.15734) ([HealDA v1](https://arxiv.org/abs/2601.17636)) 📦 [Checkpoints](https://huggingface.co/nvidia/healda-v2) 📚 [Documentation](https://nvlabs.github.io/HealDA/)
 
 ## Checkpoint
 

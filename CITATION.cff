@@ -24,3 +24,55 @@ authors:
   - family-names: Brenowitz
     given-names: Noah
     affiliation: NVIDIA
+preferred-citation:
+  type: article
+  title: "HealDA v2: Scaling AI data assimilation until it outperforms its own training target"
+  authors:
+    - family-names: Gupta
+      given-names: Aayush
+    - family-names: Carpentieri
+      given-names: Alberto
+    - family-names: Geneva
+      given-names: Nicholas
+    - family-names: Sobhani
+      given-names: Negin
+    - family-names: Veillette
+      given-names: Mark
+    - family-names: Kashinath
+      given-names: Karthik
+    - family-names: Pritchard
+      given-names: Michael S.
+    - family-names: Brenowitz
+      given-names: Noah D.
+  year: 2026
+  url: "https://arxiv.org/abs/2612.15734"
+  identifiers:
+    - type: other
+      value: "arXiv:2612.15734"
+references:
+  - type: article
+    title: "HealDA: Highlighting the importance of initial errors in end-to-end AI weather forecasts"
+    authors:
+      - family-names: Gupta
+        given-names: Aayush
+      - family-names: Subramaniam
+        given-names: Akshay
+      - family-names: Pritchard
+        given-names: Michael S.
+      - family-names: Kashinath
+        given-names: Karthik
+      - family-names: Frolov
+        given-names: Sergey
+      - family-names: Lieberman
+        given-names: Kelsey
+      - family-names: Miller
+        given-names: Christopher
+      - family-names: Silverman
+        given-names: Nicholas
+      - family-names: Brenowitz
+        given-names: Noah D.
+    year: 2026
+    url: "https://arxiv.org/abs/2601.17636"
+    identifiers:
+      - type: other
+        value: "arXiv:2601.17636"
