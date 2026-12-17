@@ -75,13 +75,13 @@ HOURLY_PACK_NAME = {
 
 _HOURLY_PACK_ENV = ("ERA5_HOURLY_73CH",)
 
-# One directory per entry under ERA5_HOURLY_EXT_ROOT/<variable>/<year>.h5.
+# One directory per entry under ERA5_HOURLY_EXT_ROOT: <variable>/<year>.h5 (ERA5) or
+# yearly_<variable>_h5_files/<year>.h5 (MARS datasets).
 _EXT_VARIABLES = (
     "sst",
     "sic",
     "d2m",
     "skt",
-    "sp",
     "tcc",
     "lcc",
     "mcc",
@@ -138,9 +138,13 @@ def hourly_pack_roots(pack_names: Sequence[str] | None = None) -> list[str]:
         else:
             for variable in sorted(wanted_ext):
                 found = [
-                    str(Path(ext_root, variable))
+                    str(path)
                     for ext_root in ext_roots
-                    if Path(ext_root, variable, "metadata", "data.json").is_file()
+                    for path in (
+                        Path(ext_root, variable),
+                        Path(ext_root, f"yearly_{variable}_h5_files"),
+                    )
+                    if Path(path, "metadata", "data.json").is_file()
                 ]
                 if found:
                     present.extend(found)

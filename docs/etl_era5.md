@@ -16,8 +16,9 @@ The HealDA configuration reads two layouts, both on the same time axis:
 - the 73-channel pack `c73` (8 surface fields, and u, v, z, t and q on 13 pressure
   levels), `ERA5_HOURLY_73CH/<year>.h5` (or `ERA5_HOURLY_ROOT`);
 - one directory per variable, `ERA5_HOURLY_EXT_ROOT/<variable>/<year>.h5`: `w` with its
-  13 levels, and the single-channel `sst`, `sic`, `d2m`, `skt`, `sp`, `tcc`, `lcc`,
-  `mcc`, `hcc`, `stl1`, `stl2`, `swvl1`, `swvl2`, `sd`, `tcw`, `t10`, `u10`, `v10`, `z10`.
+  13 levels, and the single-channel `sst`, `sic`, `d2m`, `skt`, `tcc`, `lcc`,
+  `mcc`, `hcc`, `stl1`, `stl2`, `swvl1`, `swvl2`, `sd`, `tcw`, `t10`, `u10`, `v10`, `z10`
+  (`sp` is read from `c73`; an `sp` directory from older builds is ignored).
 
 Both settings take a `:`-separated list of roots, so a layout's years can sit in more
 than one directory. Each output directory also holds `metadata/data.json` and a `state/`
@@ -28,7 +29,7 @@ Build the single-channel variables as one pack and split it into one directory e
 (see Thin and split):
 
 ```bash
---channels sst,sic,d2m,skt,sp,tcc,lcc,mcc,hcc,stl1,stl2,swvl1,swvl2,sd,tcw,t10,u10,v10,z10
+--channels sst,sic,d2m,skt,tcc,lcc,mcc,hcc,stl1,stl2,swvl1,swvl2,sd,tcw,t10,u10,v10,z10
 ```
 
 `--channels` takes a preset, a comma separated list, or `@file` with one name per line.
