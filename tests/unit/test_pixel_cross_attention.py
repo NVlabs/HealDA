@@ -512,6 +512,53 @@ def _cute_inputs(total_pixels, counts, dim):
     return hidden, tokens, _cu_seqlens(counts).cuda()
 
 
+@pytest.mark.parametrize("empty_first", [True, False])
+@pytest.mark.parametrize(
+    "impl,grouped",
+    [
+        (PIXEL_ATTN_TRITON, True),
+        (PIXEL_ATTN_TRITON, False),
+        (PIXEL_ATTN_CUTEDSL, False),
+    ],
+    ids=["triton-grouped", "triton", "cutedsl"],
+)
+def test_one_graph_across_empty_frames(impl, grouped, empty_first):
+    from healda.observations.packing import build_pixel_group_map
+    from torch._dynamo.testing import CompileCounterWithBackend
+    from torch.utils.checkpoint import checkpoint
+
+    net = _cute_module(impl, input_dim=128, use_proj_bias=True)
+    if net.pixel_attn_impl != impl:
+        pytest.skip("CuTe DSL unavailable")
+    counter = CompileCounterWithBackend("inductor")
+
+    def forward(x, tokens, cu, group_map):
+        return checkpoint(net, x, tokens, 256, cu, group_map, use_reentrant=False)
+
+    compiled = torch.compile(forward, backend=counter, fullgraph=True)
+    empty = [0] * 256
+    populated = _ragged_counts(256)
+    first = [empty, populated] if empty_first else [populated, empty]
+    for counts in [*first, [1] + [0] * 255, _ragged_counts(256, seed=2), empty]:
+        x, tokens, cu = _cute_inputs(256, counts, net.input_dim)
+        x.requires_grad_()
+        tokens.requires_grad_()
+        group_map = build_pixel_group_map(cu) if grouped else None
+        net.mark_dynamic_inputs(tokens, group_map)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            with torch.no_grad():
+                expected = net(x, tokens, 256, cu, group_map)
+            actual = compiled(x, tokens, cu, group_map)
+        assert torch.equal(actual, expected)
+        inputs = (x, tokens, *net.parameters())
+        grads = torch.autograd.grad(actual.sum(), inputs)
+        for tensor, grad in zip(inputs, grads, strict=True):
+            assert torch.isfinite(grad).all()
+            if not tokens.numel():
+                assert (grad == (256 if tensor is net.out_proj.bias else 0)).all()
+        assert counter.frame_count == 1
+
+
 @pytest.mark.skipif(
     not torch.cuda.is_available(), reason="the pixel kernels are CUDA-only"
 )

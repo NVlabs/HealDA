@@ -863,6 +863,8 @@ def _gqa_fwd_impl(
     LSE = torch.full(
         (n_groups, n_q_heads), float("-inf"), device=Q.device, dtype=torch.float32
     )
+    if tokens.shape[0] == 0:
+        return Out, LSE
     _pixel_attn_gqa_fwd[(n_programs,)](
         Q,
         tokens,
@@ -936,6 +938,14 @@ def _gqa_bwd_impl(
     # Empty pixels leave dQ untouched; every packed token is written exactly once.
     dQ = torch.zeros_like(Q)
     d_tokens = torch.empty_like(tokens)
+    if tokens.shape[0] == 0:
+        return (
+            dQ,
+            d_tokens,
+            torch.zeros_like(W_k),
+            torch.zeros_like(W_v),
+            torch.zeros_like(B_v),
+        )
     # Emit per-token [dK | dV] rows for one dense weight-gradient GEMM.
     dKV = torch.empty(
         tokens.shape[0], 2 * kv_dim, device=Q.device, dtype=torch_compute_dtype

@@ -3218,6 +3218,8 @@ def _op_fwd(
     TP, n_q_heads = Q.shape[0], Q.shape[1]
     Out = torch.empty(TP, n_q_heads, D_HEAD, device=Q.device, dtype=Q.dtype)
     LSE = torch.empty(TP, n_q_heads, device=Q.device, dtype=torch.float32)
+    if tokens.shape[0] == 0:
+        return Out.zero_(), LSE.fill_(-float("inf"))
     run_forward(Q, tokens, W_k, W_v, B_v, cu_seqlens_k, scale,
                 n_q_heads // n_kv_heads, n_kv_heads, Out, LSE)
     return Out, LSE
@@ -3250,6 +3252,9 @@ def _op_bwd(
     Q, tokens, W_k, W_v, B_v, Out, LSE, cu_seqlens_k = (
         t.detach() for t in (Q, tokens, W_k, W_v, B_v, Out, LSE, cu_seqlens_k)
     )
+    if tokens.shape[0] == 0:
+        return (torch.zeros_like(Q), torch.empty_like(tokens), torch.zeros_like(W_k),
+                torch.zeros_like(W_v), torch.zeros_like(B_v))
     # The backward writes every element of all five gradients -- it stores, never accumulates
     # (the only atomics in the kernel are on the scheduler's counter block, not on these
     # buffers), and it explicitly zeroes dQ for pixels with no observations. Allocating empty

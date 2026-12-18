@@ -6,6 +6,7 @@ import math
 import warnings
 from importlib.metadata import PackageNotFoundError, version
 
+import torch
 import torch.nn as nn
 
 from healda.models.kernels.triton_pixel_attention import (
@@ -90,6 +91,14 @@ class PixelCrossAttention(nn.Module):
         if self.pixel_attn_impl == PIXEL_ATTN_TRITON:
             ensure_pixel_attention_configs()
 
+    @staticmethod
+    def mark_dynamic_inputs(tokens, group_map):
+        # Backed dynamic dimensions still specialize counts 0 and 1.
+        torch._dynamo.decorators.mark_unbacked(tokens, 0)
+        if group_map is not None:
+            torch._dynamo.decorators.mark_unbacked(group_map.program_ptr, 0)
+            torch._dynamo.decorators.mark_unbacked(group_map.program_pixels, 0)
+
     def _forward_impl(
         self,
         hidden_states,
@@ -100,7 +109,8 @@ class PixelCrossAttention(nn.Module):
     ):
         hidden_flat = hidden_states.reshape(total_pixels, self.input_dim)
 
-        if tokens.shape[0] == 0:
+        # Compiled attention handles empty frames inside the custom ops.
+        if not torch.compiler.is_compiling() and tokens.shape[0] == 0:
             # Keep every projection parameter in the graph even when a batch has
             # no observations, so empty groups still produce gradients (prevents issues with DDP).
             token_dummy = tokens.sum() * 0
