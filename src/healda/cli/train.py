@@ -61,7 +61,10 @@ from healda.datasets.da.transform import (
 )
 from healda.observations import types
 from healda.datasets.prefetch_map import prefetch_map
-from healda.datasets.samplers import RestartableDistributedSampler
+from healda.datasets.samplers import (
+    RestartableDistributedSampler,
+    fixed_validation_indices,
+)
 from healda.training import step as training_step
 from healda.training.channel_weights import load_channel_weights
 from healda.training import loop
@@ -194,6 +197,8 @@ class TrainingLoop(loop.TrainingLoopBase):
 
     regression: bool = False
     valid_min_samples: int = 128
+    # Fixed validation scores this one-based frame and rounds the budget to whole batches.
+    fixed_validation_frame: int | None = None
 
     # loss options
     p_mean: float = -1.2
@@ -959,16 +964,25 @@ class TrainingLoop(loop.TrainingLoopBase):
     def _get_loader(self, dataset, batch_size, train: bool = True):
         workers = self.dataloader_num_workers
         prefetch_factor = self.dataloader_prefetch_factor
-        if not train and self.model_parallel == 1 and workers != 0:
-            workers = 1
-            prefetch_factor = 4
-
-        if isinstance(dataset, torch.utils.data.IterableDataset):
-            # Iterable datasets don't use samplers
-            loader = self._create_dataloader(
-                dataset, sampler=None, batch_size=batch_size
+        frame = self.fixed_validation_frame
+        fixed = not train and frame is not None and self.valid_min_samples > 0
+        if fixed:
+            if not 1 <= frame <= self.time_length or self.window_stride != 1:
+                raise ValueError(
+                    "Fixed validation requires an in-window frame and unit stride"
+                )
+            indices = fixed_validation_indices(
+                dataset.times,
+                frame,
+                self.valid_min_samples,
+                self.data_world_size * batch_size,
+                num_windows=len(dataset),
             )
-
+            logger.info("Fixed validation: %d inits at frame %d", len(indices), frame)
+            sampler = indices[self.data_rank :: self.data_world_size]
+        elif isinstance(dataset, torch.utils.data.IterableDataset):
+            sampler = None
+            prefetch_factor = None
         else:
             # RestartableDistributedSampler supports checkpointing the dataloader
             # position so training resumes where it left off.
@@ -980,17 +994,20 @@ class TrainingLoop(loop.TrainingLoopBase):
                 seed=self.seed,
             )
             sampler.set_epoch(0)
-            loader = self._create_dataloader(
-                dataset,
-                sampler=sampler,
-                batch_size=batch_size,
-                num_workers=workers,
-                prefetch_factor=prefetch_factor,
-            )
-            if self.space_rank > 0:
-                loader = itertools.repeat(None)
 
-            # Store sampler reference for checkpointing
+        if sampler is not None and not train and self.model_parallel == 1 and workers:
+            workers = 1
+            prefetch_factor = 4
+        loader = self._create_dataloader(
+            dataset,
+            sampler=sampler,
+            batch_size=batch_size,
+            num_workers=workers,
+            prefetch_factor=prefetch_factor,
+        )
+        if sampler is not None:
+            if self.space_rank > 0:
+                loader = [None] * len(loader) if fixed else itertools.repeat(None)
             if train:
                 self._train_sampler = sampler
             else:
@@ -1177,9 +1194,12 @@ class TrainingLoop(loop.TrainingLoopBase):
         physical_mse = error * physical_error
 
         channels = self.batch_info.channels
-        # When time_length > 1 we report metrics for the final time step only;
-        # that is the value used as a forecast initial condition.
-        is_last_rank = self.time_rank == self.time_size - 1
+        metric_frame = self.time_length
+        if not train and self.fixed_validation_frame is not None:
+            metric_frame = self.fixed_validation_frame
+        owner, index = divmod(metric_frame - 1, physical_mse.shape[2])
+        report = self.time_rank == owner
+        frame = slice(index, index + 1)
 
         # Weighted like the loss, and rank-generic: a fixed dim=(0, 2) reduction assumes
         # one spatial axis and would leave longitude on a (B, C, T, nlat, nlon) error.
@@ -1188,37 +1208,35 @@ class TrainingLoop(loop.TrainingLoopBase):
             if self.latlon_decode
             else None
         )
-        rmse_per_channel = training_step.last_frame_rmse_per_channel(
-            physical_mse, spatial
+        rmse_per_channel = training_step.frame_rmse_per_channel(
+            physical_mse[:, :, frame], spatial
         )
-        huber_per_channel = training_step._reduce_weighted(huber_loss, spatial)[
-            :, -1
-        ].mean(dim=-1)
+        huber_per_channel = training_step._reduce_weighted(
+            huber_loss[:, :, frame], spatial
+        )[:, 0].mean(dim=-1)
         # Signed counterpart to rmse_per_channel, through the same reduction so the two
         # are always on one domain: RMSE cannot separate an offset from a wider spread.
-        bias_per_channel = training_step._reduce_weighted(physical_error, spatial)[
-            :, -1
-        ].mean(dim=-1)
+        bias_per_channel = training_step._reduce_weighted(
+            physical_error[:, :, frame], spatial
+        )[:, 0].mean(dim=-1)
 
-        # WARNING: all ranks must call these (the tick flush does a collective
-        # reduction); `disable` skips the value update on non-final ranks while
-        # still registering the keys so the collective stays balanced.
+        # All ranks register the same keys; only the frame owner contributes values.
         self.log_multiple_metrics(
             [f"rmse/{ch}/{train_tag}" for ch in channels],
             rmse_per_channel,
-            disable=not is_last_rank,
+            disable=not report,
         )
         self.log_multiple_metrics(
             [f"huber/{ch}/{train_tag}" for ch in channels],
             huber_per_channel,
             should_print=False,
-            disable=not is_last_rank,
+            disable=not report,
         )
         self.log_multiple_metrics(
             [f"bias/{ch}/{train_tag}" for ch in channels],
             bias_per_channel,
             should_print=False,
-            disable=not is_last_rank,
+            disable=not report,
         )
 
         # Skill over shared channels: 1 - rmse(prediction) / rmse(background).
@@ -1237,8 +1255,8 @@ class TrainingLoop(loop.TrainingLoopBase):
             background_mse = background_error**2
             if self.channel_mask is not None:
                 background_mse *= self.channel_mask.index_select(1, t_idx)
-            background_rmse = training_step.last_frame_rmse_per_channel(
-                background_mse, spatial
+            background_rmse = training_step.frame_rmse_per_channel(
+                background_mse[:, :, frame], spatial
             )
             prediction_rmse = rmse_per_channel.index_select(0, t_idx)
 
@@ -1247,10 +1265,10 @@ class TrainingLoop(loop.TrainingLoopBase):
                 [f"skill/{name}/{train_tag}" for name in names],
                 skill_per_channel,
                 should_print=False,
-                disable=not is_last_rank,
+                disable=not report,
             )
 
-        if plot_image and is_last_rank and dist.get_rank() == 0:
+        if plot_image and report and dist.get_rank() == 0:
             # Fewer channels at 0.25 degree; the figures are slow to draw.
             plot_idx = range(len(channels))
             if self.latlon_decode:
@@ -1258,12 +1276,11 @@ class TrainingLoop(loop.TrainingLoopBase):
                 plot_idx = [i for i, ch in enumerate(channels) if ch in want] or [0]
             for c in plot_idx:
                 channel = channels[c]
-                # plot the final time step prediction
                 for name, field in zip(
                     ["prediction", "target"], [physical_prediction, physical_target]
                 ):
                     fig = plt.figure()
-                    display_field = field[0, c, -1].cpu()
+                    display_field = field[0, c, index].cpu()
                     visualize(
                         display_field,
                         hpxpad=not self.latlon_decode,
@@ -1543,7 +1560,10 @@ class TrainingLoop(loop.TrainingLoopBase):
         net.eval()
 
         for batch_num, batch in enumerate(self.valid_loader):
-            if batch_num * self.batch_size >= self.valid_min_samples:
+            if (
+                self.fixed_validation_frame is None
+                and batch_num * self.batch_size >= self.valid_min_samples
+            ):
                 break
             batch = self._stage_dict_batch(batch)
             with torch.no_grad():

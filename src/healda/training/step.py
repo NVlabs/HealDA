@@ -237,15 +237,12 @@ def _reduce_weighted(error: torch.Tensor, spatial: torch.Tensor | None) -> torch
     return reduced if spatial is None else reduced * spatial.reshape(1, 1, -1)
 
 
-def last_frame_rmse_per_channel(
+def frame_rmse_per_channel(
     squared_error: torch.Tensor, spatial: torch.Tensor | None
 ) -> torch.Tensor:
-    """``(C,)`` RMSE of the last frame, weighted like the loss.
-
-    Derived from the same reduction rather than hardcoded axes, which are rank-specific.
-    """
+    """Return loss-weighted channel RMSE for one frame shaped ``(B, C, 1, *spatial)``."""
     _check_spatial(spatial)
-    return torch.sqrt(_reduce_weighted(squared_error, spatial)[:, -1].mean(dim=-1))
+    return torch.sqrt(_reduce_weighted(squared_error, spatial)[:, 0].mean(dim=-1))
 
 
 def run_model_step(

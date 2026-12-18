@@ -3,10 +3,52 @@
 import math
 import random
 
+import numpy as np
+import pandas as pd
 import torch
 import torch.utils.data
 
 import healda.utils.distributed as dist
+
+
+def fixed_validation_indices(
+    times: pd.DatetimeIndex,
+    init_frame: int,
+    samples: int,
+    batch_size: int,
+    num_windows: int,
+) -> list[int]:
+    """Spread complete validation batches across months and six-hourly UTC cycles."""
+    year = times[0].year
+    grid = pd.date_range(f"{year}-01-01", f"{year}-12-31 18:00", freq="6h")
+    if not times.equals(grid):
+        raise ValueError("Fixed validation requires a complete six-hourly year")
+
+    count = max(1, samples // batch_size) * batch_size
+    offset = init_frame - 1
+    if count > num_windows:
+        raise ValueError(
+            f"Requested {count} validation inits from {num_windows} windows"
+        )
+
+    # Symmetric margins keep the targets independent of the forecast tail.
+    starts = times.month.searchsorted(range(1, 14)) - offset
+    starts[0] = 0
+    starts[-1] -= offset
+    slots = np.arange(count)
+    boundaries = np.rint(np.linspace(0, count, 13)).astype(int)
+    quotas = np.diff(boundaries)
+    months = np.repeat(np.arange(12), quotas)
+    fraction = (slots - boundaries[months] + 0.5) / quotas[months]
+
+    # Skip only whole days to rotate UTC cycles without repeating any window.
+    slack = (starts - boundaries) / 4
+    days = np.rint(slack[months] + fraction * np.diff(slack)[months])
+    days = days.clip(np.ceil(slack[:-1])[months], np.floor(slack[1:])[months]).astype(
+        int
+    )
+    days = np.maximum.accumulate(days.clip(0, (num_windows - count) // 4))
+    return (slots + 4 * days).tolist()
 
 
 def subsample(dataset, min_samples):

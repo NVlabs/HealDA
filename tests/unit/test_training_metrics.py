@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
 import warnings
+from unittest.mock import ANY, patch
 
 import pytest
 import torch
@@ -168,6 +169,13 @@ class TestLogger:
 
         _, stacked, _ = logger._step_buffer.drain()
         torch.testing.assert_close(stacked[0, 0], torch.tensor(11.0 / 3.0))
+
+    def test_flush_commits_wandb_without_another_tick(self, tmp_path):
+        logger = Logger(str(tmp_path), do_wandb=True)
+        with patch.object(metrics_module, "wandb") as wandb:
+            logger.flush_training_stats(cur_nimg=6000)
+            wandb.log.assert_called_once_with(ANY, step=6000, commit=True)
+        logger.close()
 
     def test_flush_training_stats_writes_jsonl(self, tmp_path):
         logger = Logger(str(tmp_path))

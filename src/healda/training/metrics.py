@@ -240,6 +240,6 @@ class Logger:
 
             if self.do_wandb:
                 metrics = {name: info[name]["mean"] for name in info}
-                wandb.log(metrics, step=cur_nimg)
+                wandb.log(metrics, step=cur_nimg, commit=True)
 
         self._reset_multi_metrics()
