@@ -120,6 +120,24 @@ def test_init_is_orthogonal_per_qkv_block_and_adaln_zero():
         assert not norm.linear.weight.any() and not norm.linear.bias.any()
 
 
+def test_observation_init_changes_only_query_and_output_weights():
+    def initialized(args):
+        torch.manual_seed(71)
+        net = Net()
+        muon.init_network(net, args)
+        return net.state_dict()
+
+    old = initialized({"obs_qo_orthogonal": False})
+    for key, weight in initialized({}).items():
+        if key.endswith(("obs_attn.q_proj.weight", "obs_attn.out_proj.weight")):
+            assert not torch.equal(weight, old[key])
+            rows, cols = weight.shape
+            gram = weight.T @ weight if rows > cols else weight @ weight.T
+            torch.testing.assert_close(gram, torch.eye(min(rows, cols)) * (rows / cols))
+        else:
+            assert torch.equal(weight, old[key]), key
+
+
 def test_wsd_schedule():
     loop = SimpleNamespace(
         lr_rampup_img=100, flat_imgs=100, decay_imgs=400, lr=2e-4, lr_min=0.0

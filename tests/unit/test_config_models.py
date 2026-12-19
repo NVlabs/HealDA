@@ -51,3 +51,14 @@ def test_checkpoints_with_a_thinning_nside_load_at_its_level(nside, level):
     stored = json.dumps({"obs_config": {"nnja_thin_nside": nside}})
     assert ModelConfigV1.loads(stored).obs_config.nnja_sat_thin_hpx_level == level
     assert TrainingLoop.loads(stored).obs_config.nnja_sat_thin_hpx_level == level
+
+
+@pytest.mark.parametrize("cls", [TrainingLoop, ModelConfigV1])
+def test_block_options_in_checkpoint_configs(cls):
+    default = cls.loads("{}")
+    assert not default.xsa and default.spatial_q_gain_init is None
+    assert default.mlp_activation == "gelu-approximate"
+    old = cls.loads('{"attention_backend":"disk-nest:12,q_gain=2.0"}')
+    assert old.attention_backend == "disk-nest:12"
+    assert old.spatial_q_gain_init == 2.0
+    assert cls.loads(old.dumps()).spatial_q_gain_init == 2.0

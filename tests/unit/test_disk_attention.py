@@ -63,8 +63,17 @@ def test_disk_mask_is_symmetric_and_keeps_the_diagonal():
 
 
 @requires_gpu
-@pytest.mark.parametrize("pixel_order", ["nest", "hpxpadxy"])
-def test_disk_matches_dense_sdpa(pixel_order):
+@pytest.mark.parametrize(
+    "pixel_order,xsa,gain",
+    [
+        ("nest", False, None),
+        ("nest", False, 1.0),
+        ("nest", True, None),
+        ("nest", True, 1.0),
+        ("hpxpadxy", False, None),
+    ],
+)
+def test_disk_matches_dense_sdpa(pixel_order, xsa, gain):
     """The kernel computes the same thing as dense attention under the same mask."""
     level, heads, dim_head, radius = 3, 4, 32, 21.0
     n = 12 * 4**level
@@ -77,6 +86,8 @@ def test_disk_matches_dense_sdpa(pixel_order):
             dim_head=dim_head,
             radius_deg=radius,
             pixel_order=pixel_order,
+            xsa=xsa,
+            spatial_q_gain_init=gain,
         )
         .cuda()
         .to(torch.bfloat16)
@@ -85,16 +96,31 @@ def test_disk_matches_dense_sdpa(pixel_order):
 
     qkv = module.qkv(x.reshape(1, n, -1))
     q, k, v = qkv.view(1, n, 3, heads, dim_head).permute(2, 0, 3, 1, 4)
+    if gain is not None:
+        with torch.no_grad():
+            module.q_gain.copy_(torch.tensor([0.5, 1.0, 2.0, 3.0]))
+        q = q * module.q_gain[None, :, None, None]
     pos = _positions(pixel_order, level).cuda()
     allowed = (pos @ pos.T) >= math.cos(math.radians(radius))
     reference = torch.nn.functional.scaled_dot_product_attention(
         q, k, v, attn_mask=allowed
     )
+    if xsa:
+        value = v.float()
+        coeff = (reference * value).sum(-1, keepdim=True) / value.square().sum(
+            -1, keepdim=True
+        )
+        reference = (reference.float() - coeff * value).to(v.dtype)
     reference = module.proj(reference.transpose(1, 2).reshape(1, n, -1)).reshape(
         1, 1, n, -1
     )
 
-    torch.testing.assert_close(module(x), reference, rtol=2e-2, atol=2e-2)
+    actual = module(x)
+    torch.testing.assert_close(actual, reference, rtol=2e-2, atol=2e-2)
+    if gain is not None:
+        actual.float().square().mean().backward()
+        assert torch.isfinite(module.q_gain.grad).all()
+        assert module.q_gain.grad.abs().min() > 0
 
 
 @requires_gpu

@@ -2,13 +2,44 @@
 # SPDX-License-Identifier: Apache-2.0
 import torch
 from healda.models.healpix_layers import HPXPatchDecode, HPXPatchEmbed, Subdomain
-from healda.models.dit import DiT
+from healda.models.dit import DiT, TransformerBlock
 from healda.config.models import ModelSensorConfig, SensorEmbedderConfig
 from healda.observations.packing import pack_observations_by_pixel
 from healda.observations.types import UnifiedObservation
 import pytest
 
 from tests.unit.utils.obs_test_utils import create_unified_observation
+
+
+@pytest.mark.parametrize("bias,final_dropout", [(False, True), (True, False)])
+def test_relu2_feed_forward(bias, final_dropout):
+    ff = TransformerBlock(
+        32,
+        2,
+        16,
+        emb_channels=32,
+        activation_fn="relu2",
+        ff_inner_dim=48,
+        ff_bias=bias,
+        dropout=0.2,
+        final_dropout=final_dropout,
+    ).ff
+    assert ff.net[0].proj.out_features == ff.net[2].in_features == 48
+    assert (ff.net[0].proj.bias is not None) == (ff.net[2].bias is not None) == bias
+    x = torch.randn(2, 5, 32, requires_grad=True)
+    torch.manual_seed(3)
+    expected = torch.nn.functional.dropout(ff.net[0].proj(x).relu().square(), 0.2)
+    expected = ff.net[2](expected)
+    if final_dropout:
+        expected = torch.nn.functional.dropout(expected, 0.2)
+    torch.manual_seed(3)
+    got = ff(x)
+    torch.testing.assert_close(got, expected)
+    inputs = (x, *ff.parameters())
+    torch.testing.assert_close(
+        torch.autograd.grad(got.sum(), inputs),
+        torch.autograd.grad(expected.sum(), inputs),
+    )
 
 
 def test_patch_decode():

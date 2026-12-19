@@ -65,13 +65,43 @@ def _module(impl, dim, heads, **kwargs):
     ).cuda()
 
 
+def test_xsa_removes_own_value_and_handles_zero_vectors():
+    from healda.models.attention import exclude_self
+
+    out = torch.randn(2, 3, 4, 8, dtype=torch.float64, requires_grad=True)
+    value = torch.randn_like(out, requires_grad=True)
+    assert torch.autograd.gradcheck(exclude_self, (out, value), fast_mode=True)
+    residual = exclude_self(out, value)
+    assert (residual * value).sum(-1).abs().max() < 1e-12
+    assert torch.equal(exclude_self(out, torch.zeros_like(value)), out)
+
+
+@pytest.mark.parametrize("linear", [True, False])
+def test_temporal_xsa_is_per_head_before_projection(linear):
+    module = TemporalAttention(
+        embed_dim=32,
+        num_heads=4,
+        use_rope=False,
+        is_causal=True,
+        linear_attention=linear,
+        xsa=True,
+    ).double()
+    qkv = torch.randn(1, 4, 7, 96, dtype=torch.float64)
+    v = qkv[..., 64:].unflatten(-1, (4, 8))
+    out = module._attend(qkv).unflatten(-1, (4, 8))
+    assert out[:, 0].abs().max() < 1e-12
+    assert out[:, 1:].abs().max() > 0
+    assert (out * v).sum(-1).abs().max() < 1e-12
+
+
+@pytest.mark.parametrize("xsa", [False, True])
 @pytest.mark.parametrize("impl,dim,heads,_warn", BACKENDS)
 @requires_cuda
-def test_matches_einsum_forward_and_backward(impl, dim, heads, _warn):
+def test_matches_einsum_forward_and_backward(impl, dim, heads, _warn, xsa):
     from healda.models.kernels import cutedsl_temporal_attention as cute
 
-    einsum = _module(TEMPORAL_ATTN_EINSUM, dim, heads, is_causal=True)
-    kernel = _module(impl, dim, heads, time_length=FRAMES, is_causal=True)
+    einsum = _module(TEMPORAL_ATTN_EINSUM, dim, heads, is_causal=True, xsa=xsa)
+    kernel = _module(impl, dim, heads, time_length=FRAMES, is_causal=True, xsa=xsa)
     assert kernel.temporal_attn_impl == impl, "expected this backend to be enabled here"
     kernel.load_state_dict(einsum.state_dict())
 

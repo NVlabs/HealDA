@@ -22,6 +22,7 @@ import torch
 from torch import nn
 import torch.distributed.fsdp
 import torch.utils.checkpoint
+from diffusers.models.activations import LinearActivation
 from diffusers.models.attention import Attention, FeedForward
 
 import healda.utils.profiling
@@ -65,9 +66,18 @@ def normalize_attention_backend(attention_backend: str) -> str:
 
 
 def _spatial_attention_cls(
-    attention_backend: str, pixel_order: str, fused_qk_norm: bool = False
+    attention_backend: str,
+    pixel_order: str,
+    fused_qk_norm: bool = False,
+    *,
+    xsa: bool = False,
+    spatial_q_gain_init: float | None = None,
 ):
     attention_backend = normalize_attention_backend(attention_backend)
+    if (xsa or spatial_q_gain_init is not None) and not attention_backend.startswith(
+        "disk"
+    ):
+        raise ValueError("xsa and spatial_q_gain_init require disk attention")
     if attention_backend == "te":
         return TESpatialAttention
     if attention_backend == "diffusers":
@@ -80,6 +90,8 @@ def _spatial_attention_cls(
             radius_deg=float(radius),
             pixel_order=pixel_order,
             fused_qk_norm=fused_qk_norm,
+            xsa=xsa,
+            spatial_q_gain_init=spatial_q_gain_init,
         )
     raise ValueError(f"Unknown attention_backend '{attention_backend}'")
 
@@ -206,6 +218,27 @@ class AdaLayerNormTemporalAttn(nn.Module):
         return x, gate[:, None, None]
 
 
+class ReLU2FeedForward(nn.Module):
+    """Keep Diffusers' net.0.proj and net.2 weight paths for checkpoints and Muon."""
+
+    def __init__(self, dim, inner_dim, dropout, final_dropout, bias):
+        super().__init__()
+        hidden = 4 * dim if inner_dim is None else inner_dim
+        self.net = nn.ModuleList(
+            [
+                LinearActivation(dim, hidden, bias=bias, activation="relu"),
+                nn.Dropout(dropout),
+                nn.Linear(hidden, dim, bias=bias),
+            ]
+        )
+        self.final_dropout = nn.Dropout(dropout) if final_dropout else nn.Identity()
+
+    def forward(self, x):
+        up, dropout, down = self.net
+        x = up(x).square()
+        return self.final_dropout(down(dropout(x)))
+
+
 class TransformerBlock(nn.Module):
     r"""
     A basic Transformer block.
@@ -280,6 +313,8 @@ class TransformerBlock(nn.Module):
         time_length: int | None = None,
         temporal_causal: bool = False,
         temporal_rope: bool = True,
+        xsa: bool = False,
+        spatial_q_gain_init: float | None = None,
     ):
         super().__init__()
         self.dim = dim
@@ -302,7 +337,13 @@ class TransformerBlock(nn.Module):
         # 1. Self-Attn
         self.norm1 = AdaLayerNormZero(dim, emb_channels=emb_channels)
 
-        attn_cls = _spatial_attention_cls(attention_backend, pixel_order, fused_qk_norm)
+        attn_cls = _spatial_attention_cls(
+            attention_backend,
+            pixel_order,
+            fused_qk_norm,
+            xsa=xsa,
+            spatial_q_gain_init=spatial_q_gain_init,
+        )
         self.temporal_attn = None
         if temporal_attention:
             self.temporal_attn_norm = AdaLayerNormTemporalAttn(dim, emb_channels)
@@ -316,6 +357,7 @@ class TransformerBlock(nn.Module):
                 temporal_attn_legacy_scaling_bug=temporal_attn_legacy_scaling_bug,
                 causal_window=temporal_causal_window,
                 temporal_attn_impl=fused_temporal_attn,
+                xsa=xsa,
             )
 
         self.attn1 = attn_cls(
@@ -353,14 +395,19 @@ class TransformerBlock(nn.Module):
         # 3. Feed-forward
         self.norm3 = nn.LayerNorm(dim, norm_eps, norm_elementwise_affine)
 
-        self.ff = FeedForward(
-            dim,
-            dropout=dropout,
-            activation_fn=activation_fn,
-            final_dropout=final_dropout,
-            inner_dim=ff_inner_dim,
-            bias=ff_bias,
-        )
+        if activation_fn == "relu2":
+            self.ff = ReLU2FeedForward(
+                dim, ff_inner_dim, dropout, final_dropout, ff_bias
+            )
+        else:
+            self.ff = FeedForward(
+                dim,
+                dropout=dropout,
+                activation_fn=activation_fn,
+                final_dropout=final_dropout,
+                inner_dim=ff_inner_dim,
+                bias=ff_bias,
+            )
 
         self.drop_path = DropPath(drop_path)
 
@@ -711,6 +758,8 @@ class DiT(torch.nn.Module):
         drop_path_zero_first_n_blocks: int = 0,
         temporal_causal: bool = False,
         temporal_rope: bool = True,
+        xsa: bool = False,
+        spatial_q_gain_init: float | None = None,
     ):
         """
         Args:
@@ -875,6 +924,8 @@ class DiT(torch.nn.Module):
                     fused_temporal_attn=fused_temporal_attn,
                     fused_qk_norm=fused_qk_norm,
                     attention_backend=attention_backend,
+                    xsa=xsa,
+                    spatial_q_gain_init=spatial_q_gain_init,
                     pixel_order=self.spatial_token_order,
                     obs_cross_attention=backbone_pixel_attention,
                     obs_token_dim=self.backbone_obs_token_dim,

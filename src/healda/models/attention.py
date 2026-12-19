@@ -266,6 +266,14 @@ _CUTEDSL = CuTeTemporalBackend()
 AUTO_TEMPORAL_BACKEND: TemporalAttentionBackend = _CUTEDSL
 
 
+def exclude_self(out: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+    """Remove each head's output component parallel to its own value vector."""
+    dtype = torch.promote_types(out.dtype, torch.float32)
+    direction = torch.nn.functional.normalize(v.to(dtype), dim=-1)
+    y = out.to(dtype)
+    return (y - (y * direction).sum(-1, keepdim=True) * direction).to(out.dtype)
+
+
 class TemporalAttention(torch.nn.Module):
     def __init__(
         self,
@@ -281,6 +289,7 @@ class TemporalAttention(torch.nn.Module):
         time_length: int | None = None,
         is_causal: bool | None = None,
         temporal_attn_impl: int = TEMPORAL_ATTN_EINSUM,
+        xsa: bool = False,
     ) -> None:
         """Temporal self-attention over the time dimension of (b, t, x, c) tensors.
 
@@ -303,9 +312,11 @@ class TemporalAttention(torch.nn.Module):
             is_causal: Mask future frames. Unspecified layers default to bidirectional
                 attention and allow the caller to supply the mask at runtime.
             temporal_attn_impl: Einsum (0), CuTe DSL (2) or auto (3), with einsum fallback.
+            xsa: Remove the component along each frame's own value before projection.
         """
         super().__init__()
         self._time_parallel_group = None
+        self.xsa = xsa
         self.qkv = torch.nn.Linear(embed_dim, embed_dim * 3)
         self.proj = torch.nn.Linear(embed_dim, embed_dim)
         self.config = TemporalAttentionConfig(
@@ -355,7 +366,12 @@ class TemporalAttention(torch.nn.Module):
         cos, sin = (
             self.rope.tables(qkv.shape[1]) if self.rope is not None else (None, None)
         )
-        return self.backend(qkv, config, cos=cos, sin=sin)
+        out = self.backend(qkv, config, cos=cos, sin=sin)
+        if self.xsa:
+            heads = (config.num_heads, config.head_dim)
+            v = qkv[..., 2 * out.shape[-1] :].unflatten(-1, heads)
+            out = exclude_self(out.unflatten(-1, heads), v).flatten(-2)
+        return out
 
 
 def _set_transformer_engine_domain_parallel_group(attn, group):
@@ -652,6 +668,8 @@ class DiskSpatialAttention(torch.nn.Module):
         qk_norm: str | None = None,
         elementwise_affine: bool = True,
         fused_qk_norm: bool = False,
+        xsa: bool = False,
+        spatial_q_gain_init: float | None = None,
     ):
         """``fused_qk_norm`` runs the q/k RMSNorm and the split into flex_attention's layout
         as one CuTe DSL kernel. A request the kernel cannot serve warns and falls back."""
@@ -680,6 +698,12 @@ class DiskSpatialAttention(torch.nn.Module):
         )
         self.fused_qk_norm = fused_qk_norm and _fused_qk_norm_available(
             qk_norm, heads, dim_head, elementwise_affine
+        )
+        self.xsa = xsa
+        self.q_gain = (
+            None
+            if spatial_q_gain_init is None
+            else torch.nn.Parameter(torch.full((heads,), float(spatial_q_gain_init)))
         )
         self._block_mask = None
 
@@ -723,6 +747,8 @@ class DiskSpatialAttention(torch.nn.Module):
 
         b, t, x, c = hidden_states.shape
         q, k, v = self._split_heads(self.qkv(hidden_states.reshape(b * t, x, c)))
+        if self.q_gain is not None:
+            q = q * self.q_gain.to(q.dtype)[None, :, None, None]
 
         # On q, not on the input: under autocast the input stays fp32 while the projections
         # produce bf16. FLEX_KERNEL_OPTIONS is a 16-bit-only tile and fp32 fails inside
@@ -738,6 +764,8 @@ class DiskSpatialAttention(torch.nn.Module):
         out = _compiled_flex_attention()(
             q, k, v, block_mask=self._block_mask, kernel_options=FLEX_KERNEL_OPTIONS
         )
+        if self.xsa:
+            out = exclude_self(out, v)
         out = out.transpose(1, 2).reshape(b * t, x, self.embed_dim)
         return self.dropout(self.proj(out)).reshape(b, t, x, c)
 

@@ -141,15 +141,16 @@ def test_sharding_dit(method):
 
 @requires_multi_gpu
 @pytest.mark.parametrize(
-    "backend,dtype",
+    "backend,dtype,xsa",
     [
-        ("diffusers", torch.float32),
-        ("te", torch.bfloat16),  # TE's fused attention kernels run in bf16/fp16
+        ("diffusers", torch.float32, False),
+        ("te", torch.bfloat16, False),
+        ("disk-nest:21", torch.bfloat16, True),
     ],
 )
 @pytest.mark.parametrize("is_causal", [False, True])
 def test_time_parallel_temporal_attention_invariance(
-    backend, dtype, is_causal, monkeypatch
+    backend, dtype, xsa, is_causal, monkeypatch
 ):
     """Time-parallel (separable) sharding must reproduce the single-rank forward.
 
@@ -184,6 +185,7 @@ def test_time_parallel_temporal_attention_invariance(
         linear_temporal_attention=linear_attention,
         time_length=time_length,
         attention_backend=backend,
+        xsa=xsa,
         compile_dit=False,
     ).cuda()
     model.eval()

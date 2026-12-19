@@ -48,6 +48,8 @@ class MuonRecipe:
     # "cosine": the loop's own schedule.
     lr_schedule: str = "wsd"
     wsd_floor: float = 0.01
+    # Set False to reproduce the original observation projection initialization.
+    obs_qo_orthogonal: bool = True
 
 
 def _blocks(net: nn.Module) -> list[tuple[str, TransformerBlock]]:
@@ -92,11 +94,10 @@ def check(args: dict[str, Any]) -> None:
 
 
 def init_network(net: nn.Module, args: dict[str, Any]) -> None:
-    """Orthogonal init of the self/temporal attention and MLP matrices (q, k and v blocks
-    separately, gain sqrt(rows / cols) per block) and zero init of every adaLN linear.
-    The obs cross-attention keeps its default init."""
-    MuonRecipe(**args)  # rejects unknown recipe_args
-    for _, block in _blocks(net):
+    """Orthogonally initialize attention and MLP weights and zero adaLN linears."""
+    cfg = MuonRecipe(**args)
+    blocks = _blocks(net)
+    for _, block in blocks:
         for attn in (block.attn1, block.temporal_attn):
             if attn is not None:
                 for linear, row_blocks in _attn_linears(attn):
@@ -107,6 +108,13 @@ def init_network(net: nn.Module, args: dict[str, Any]) -> None:
             nn.init.zeros_(norm.linear.weight)
             if norm.linear.bias is not None:
                 nn.init.zeros_(norm.linear.bias)
+
+    # Draw these last to preserve the seeded initialization of all other layers.
+    if cfg.obs_qo_orthogonal:
+        for _, block in blocks:
+            if block.obs_attn is not None:
+                _row_blocks_orthogonal_(block.obs_attn.q_proj, 1)
+                _row_blocks_orthogonal_(block.obs_attn.out_proj, 1)
 
 
 def is_muon(name: str, param: torch.Tensor) -> bool:

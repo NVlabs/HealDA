@@ -16,6 +16,7 @@ class Arch:
     level_in: int
     level_model: int
     num_layers: int | None = None
+    num_attention_heads: int | None = None
 
 
 ARCHITECTURES: dict[str, Arch] = {
@@ -39,11 +40,15 @@ def _filter_to_dataclass_fields(d: dict, cls) -> dict:
     return {k: v for k, v in d.items() if k in valid_fields}
 
 
-def migrate_temporal_attention(fields: dict) -> None:
-    """Decode the legacy auto-without-RoPE selector before backend selection."""
+def migrate_attention(fields: dict) -> None:
+    """Decode architecture settings formerly embedded in backend selectors."""
     if fields.get("fused_temporal_attn") == 4:
         fields["fused_temporal_attn"] = 3
         fields["dit_temporal_attention_rope"] = False
+    backend, sep, gain = fields.get("attention_backend", "").partition(",q_gain=")
+    if sep:
+        fields["attention_backend"] = backend
+        fields.setdefault("spatial_q_gain_init", float(gain))
 
 
 # Checkpoints written before the rename store the sounder thinning as an nside.
@@ -349,6 +354,11 @@ class ModelConfigV1:
     sensors: dict[str, ModelSensorConfig] | None = None
     dit_temporal_attention_causal: bool = False
     dit_temporal_attention_rope: bool = True
+    # Remove the own-value component in spatial and temporal self-attention.
+    xsa: bool = False
+    # Initial value of a learned query multiplier per spatial head.
+    spatial_q_gain_init: float | None = None
+    mlp_activation: str = "gelu-approximate"
 
     def dumps(self):
         return json.dumps(dataclasses.asdict(self))
@@ -360,7 +370,7 @@ class ModelConfigV1:
     @classmethod
     def from_dict(cls, fields: dict):
         d = _filter_to_dataclass_fields(fields, cls)
-        migrate_temporal_attention(d)
+        migrate_attention(d)
 
         if isinstance(d.get("obs_config"), dict):
             d["obs_config"] = ObsConfig(

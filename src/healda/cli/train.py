@@ -30,7 +30,7 @@ from healda.config.models import (
     SensorEmbedderConfig,
     ir_preset_name,
     migrate_obs_config_fields,
-    migrate_temporal_attention,
+    migrate_attention,
 )
 from healda.training.providers import DATASET_PROVIDERS, dataset_provider
 from healda.utils import signals
@@ -326,8 +326,11 @@ class TrainingLoop(loop.TrainingLoopBase):
     # Set True to reproduce scaling bug of legacy ckpts
     temporal_attn_legacy_scaling_bug: bool = False
 
-    # Spatial self-attention backend: "diffusers" | "fused_qkv" | "te".
+    # Spatial self-attention backend: "diffusers", "te" or "disk-<order>:<radius>".
     attention_backend: str = "diffusers"
+    xsa: bool = False
+    spatial_q_gain_init: float | None = None
+    mlp_activation: str = "gelu-approximate"
     # Per-block observation cross-attention (pixel latents attend to packed obs).
     backbone_pixel_attention: bool = False
     drop_path_zero_first_n_blocks: int = 0
@@ -1308,7 +1311,7 @@ class TrainingLoop(loop.TrainingLoopBase):
     @classmethod
     def loads(cls, s):
         fields = json.loads(s)
-        migrate_temporal_attention(fields)
+        migrate_attention(fields)
         # remove any old fields from some older checkpoints
 
         # TODO: remove
@@ -1465,6 +1468,9 @@ class TrainingLoop(loop.TrainingLoopBase):
             fused_qk_norm=self.fused_qk_norm,
             pixel_attn_impl=self.pixel_attn_impl,
             attention_backend=self.attention_backend,
+            xsa=self.xsa,
+            spatial_q_gain_init=self.spatial_q_gain_init,
+            mlp_activation=self.mlp_activation,
             level_in=self.resolved_hpx_in_level if self.latlon_decode else None,
             # The graphcast tail decodes the raw latent, so patch_decode would be dead weight.
             dense_decoder=not (self.latlon_decode is not None),

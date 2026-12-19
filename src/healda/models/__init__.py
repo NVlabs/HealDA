@@ -40,7 +40,10 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
     sensor_embedder_config = config.sensor_embedder_config
     # TODO remove embed_v2 option flag since it is redundant with sensor config
     embed_v2 = sensor_embedder_config is not None and config.sensors is not None
-    temporal = dict(
+    block_options = dict(
+        xsa=config.xsa,
+        spatial_q_gain_init=config.spatial_q_gain_init,
+        activation_fn=config.mlp_activation,
         temporal_attention=config.dit_temporal_attention,
         temporal_causal=config.dit_temporal_attention_causal,
         temporal_rope=config.dit_temporal_attention_rope,
@@ -72,7 +75,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             label_dropout=config.label_dropout,
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
-            **temporal,
+            **block_options,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             sensor_embedder_config=sensor_embedder_config,
@@ -105,7 +108,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             label_dropout=config.label_dropout,
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
-            **temporal,
+            **block_options,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             compile_dit=config.compile_dit,
@@ -137,7 +140,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            **temporal,
+            **block_options,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             sensor_embedder_config=sensor_embedder_config,
@@ -150,20 +153,20 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
     elif config.architecture == "dit-5B" or config.architecture.startswith(
         "dit-5B-d128"
     ):
-        # Every dit-5B-d128* variant shares this body; depth and model level come from the
-        # config.models registries. head_dim 128 matches the te backend's kernel block size.
-        heads, head_dim = (16, 96) if config.architecture == "dit-5B" else (12, 128)
+        arch = ARCHITECTURES[config.architecture]
+        heads, head_dim = (
+            (16, 96)
+            if config.architecture == "dit-5B"
+            else (arch.num_attention_heads or 12, 128)
+        )
         return dit.DiT(
             in_channels=config.condition_channels,
             out_channels=config.out_channels,
-            # suggested by cursor based on lit review
-            # Hidden/Depth ratio: 40-60
-            # Don't exceed depth of ~36-40 for models <10B
             num_attention_heads=heads,
-            num_layers=ARCHITECTURES[config.architecture].num_layers,
+            num_layers=arch.num_layers,
             attention_head_dim=head_dim,
             level_in=_dit_level_in(config),
-            level_model=ARCHITECTURES[config.architecture].level_model,
+            level_model=arch.level_model,
             dense_decoder=config.dense_decoder,
             label_dim=config.label_dim,
             label_dropout=config.label_dropout,
@@ -174,7 +177,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            **temporal,
+            **block_options,
             qk_rms_norm=config.qk_rms_norm,
             compile_dit=config.compile_dit,
             allow_nans_condition=config.allow_nans_condition,
@@ -215,7 +218,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            **temporal,
+            **block_options,
             qk_rms_norm=config.qk_rms_norm,
             compile_dit=config.compile_dit,
             allow_nans_condition=config.allow_nans_condition,
@@ -249,7 +252,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            **temporal,
+            **block_options,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             sensor_embedder_config=sensor_embedder_config,
@@ -282,7 +285,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            **temporal,
+            **block_options,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             sensor_embedder_config=sensor_embedder_config,
