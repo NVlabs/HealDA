@@ -153,10 +153,13 @@ class TemporalAttentionConfig:
     linear_attention: bool
     causal_window: int | None
     legacy_scaling: bool
+    fuse_xsa: bool = False
 
 
 class TemporalAttentionBackend(Protocol):
-    """A stateless operation on packed [B,T,X,3C] between the two projections."""
+    """Stateless packed attention; set handles_xsa=True to own the XSA projection."""
+
+    handles_xsa: bool
 
     def unsupported_reasons(self, config: TemporalAttentionConfig) -> list[str]:
         """Report incompatibilities once at layer construction."""
@@ -170,11 +173,13 @@ class TemporalAttentionBackend(Protocol):
         cos: torch.Tensor | None,
         sin: torch.Tensor | None,
     ) -> torch.Tensor:
-        """Return [B,T,X,C], using einsum for unsupported inputs or causal overrides."""
+        """Return [B,T,X,C] including per-head XSA when requested, with einsum fallback."""
         ...
 
 
 class EinsumTemporalBackend:
+    handles_xsa = False
+
     def unsupported_reasons(self, config):
         return []
 
@@ -204,11 +209,15 @@ class EinsumTemporalBackend:
         if not config.linear_attention:
             attn = attn.softmax(2)
         out = einops.einsum(attn, v, "b q k x h, b k x h c -> b q x h c")
+        if config.fuse_xsa:
+            out = exclude_self(out, v)
         return einops.rearrange(out, "b t x h c -> b t x (h c)")
 
 
 class CuTeTemporalBackend:
     """The fixed eight-frame causal kernel tiles pixels in pairs."""
+
+    handles_xsa = False
 
     def unsupported_reasons(self, config):
         from healda.models.kernels import unsupported_reasons
@@ -345,6 +354,8 @@ class TemporalAttention(torch.nn.Module):
         }
         if impl not in backends:
             raise ValueError(f"temporal_attn_impl must be 0, 2 or 3; got {impl!r}")
+        if xsa and backends[impl].handles_xsa:
+            self.config = replace(self.config, fuse_xsa=True)
         reasons = backends[impl].unsupported_reasons(self.config)
         if reasons:
             warnings.warn(
@@ -352,6 +363,7 @@ class TemporalAttention(torch.nn.Module):
                 stacklevel=2,
             )
             impl = TEMPORAL_ATTN_EINSUM
+            self.config = replace(self.config, fuse_xsa=False)
         self.temporal_attn_impl = impl
         self.backend = backends[impl]
 
@@ -367,7 +379,7 @@ class TemporalAttention(torch.nn.Module):
             self.rope.tables(qkv.shape[1]) if self.rope is not None else (None, None)
         )
         out = self.backend(qkv, config, cos=cos, sin=sin)
-        if self.xsa:
+        if self.xsa and not config.fuse_xsa:
             heads = (config.num_heads, config.head_dim)
             v = qkv[..., 2 * out.shape[-1] :].unflatten(-1, heads)
             out = exclude_self(out.unflatten(-1, heads), v).flatten(-2)

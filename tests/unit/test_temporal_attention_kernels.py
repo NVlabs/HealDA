@@ -15,6 +15,8 @@ from healda.models.attention import (
     TEMPORAL_ATTN_AUTO,
     TEMPORAL_ATTN_CUTEDSL,
     TEMPORAL_ATTN_EINSUM,
+    CuTeTemporalBackend,
+    EinsumTemporalBackend,
     TemporalAttention,
 )
 from healda.models.kernels.cutedsl_arch import unsupported_arch_reasons
@@ -255,16 +257,30 @@ def test_checkpoint_configs_stored_as_bool_still_load(stored, expected):
     assert int(cfg.fused_temporal_attn) == expected
 
 
-def test_auto_backend_is_local_to_construction(monkeypatch):
+@pytest.mark.parametrize(
+    "base,xsa",
+    [
+        (object, False),
+        (object, True),
+        (CuTeTemporalBackend, True),
+        (EinsumTemporalBackend, True),
+    ],
+)
+def test_auto_backend_is_local_to_construction(monkeypatch, base, xsa):
     from healda.models import attention
     from healda.models.dit import TransformerBlock
 
-    class CustomBackend:
+    class CustomBackend(base):
+        if base is object and xsa:
+            handles_xsa = False
+
         def unsupported_reasons(self, config):
+            assert not config.fuse_xsa
             return []
 
         def __call__(self, qkv, config, *, cos, sin):
             assert config.is_causal and cos is sin is None
+            assert not config.fuse_xsa
             return qkv[..., :128]
 
     backend = CustomBackend()
@@ -276,6 +292,8 @@ def test_auto_backend_is_local_to_construction(monkeypatch):
         temporal_attention=True,
         temporal_causal=True,
         temporal_rope=False,
+        attention_backend="disk-nest:14",
+        xsa=xsa,
     )
     with monkeypatch.context() as patch:
         patch.setattr(attention, "AUTO_TEMPORAL_BACKEND", backend)
@@ -287,7 +305,12 @@ def test_auto_backend_is_local_to_construction(monkeypatch):
     assert custom.backend is backend and stock.backend is not backend
     custom.load_state_dict(stock.state_dict(), strict=True)
     x = torch.randn(1, 3, 2, 128)
-    torch.testing.assert_close(custom(x), stock.proj(stock.qkv(x)[..., :128]))
+    q, _, v = stock.qkv(x).chunk(3, dim=-1)
+    if xsa:
+        q = attention.exclude_self(
+            q.unflatten(-1, (2, 64)), v.unflatten(-1, (2, 64))
+        ).flatten(-2)
+    torch.testing.assert_close(custom(x), stock.proj(q))
 
 
 @pytest.mark.parametrize("rope", [False, True])
