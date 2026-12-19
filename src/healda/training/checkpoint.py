@@ -66,9 +66,8 @@ class Checkpoint:
         if metadata["version"] != current_version:
             raise ValueError(f"Unsupported checkpoint version: {metadata['version']}")
 
-        model_config = self.read_model_config()
         if net is None:
-            net = healda.models.get_model(model_config)
+            net = healda.models.get_model(self.read_model_config())
 
         with self._zip.open("net_state.pth", "r") as f:
             net.load_state_dict(
@@ -77,9 +76,12 @@ class Checkpoint:
         return net
 
     def read_model_config(self) -> healda.config.models.ModelConfigV1:
-        return healda.config.models.ModelConfigV1.loads(
-            self._zip.open("model.json").read()
-        )
+        fields = json.loads(self._zip.read("model.json"))
+        # Legacy training loops defaulted to causal attention, unlike standalone DiT.
+        key = "dit_temporal_attention_causal"
+        if key not in fields and (loop_json := self.read_loop_json()) is not None:
+            fields[key] = json.loads(loop_json).get(key, True)
+        return healda.config.models.ModelConfigV1.from_dict(fields)
 
     def read_model_state_dict(self) -> dict:
         with self._zip.open("net_state.pth", "r") as f:

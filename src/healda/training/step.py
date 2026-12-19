@@ -253,7 +253,7 @@ def run_model_step(
     residual_stats: NormalizationStats | None,
     background_stats: NormalizationStats,
     residual_base_index: torch.Tensor | None = None,
-    is_causal: bool,
+    is_causal: bool | None = None,
     huber_delta: float,
     loss_type: str,
     loss_weights: torch.Tensor | None,

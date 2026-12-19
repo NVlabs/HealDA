@@ -277,6 +277,9 @@ class TransformerBlock(nn.Module):
         pixel_attn_impl: int = 1,
         *,
         emb_channels: int,
+        time_length: int | None = None,
+        temporal_causal: bool = False,
+        temporal_rope: bool = True,
     ):
         super().__init__()
         self.dim = dim
@@ -306,6 +309,9 @@ class TransformerBlock(nn.Module):
             self.temporal_attn = TemporalAttention(
                 embed_dim=dim,
                 num_heads=num_attention_heads,
+                time_length=time_length,
+                is_causal=temporal_causal,
+                use_rope=temporal_rope,
                 linear_attention=linear_temporal_attention,
                 temporal_attn_legacy_scaling_bug=temporal_attn_legacy_scaling_bug,
                 causal_window=temporal_causal_window,
@@ -485,7 +491,7 @@ class TransformerBlock(nn.Module):
         encoder_attention_mask: Optional[torch.Tensor] = None,
         cross_attention_kwargs: Dict[str, Any] = None,
         loop=None,
-        is_causal: bool = False,  # if temporal attn is causal
+        is_causal: bool | None = None,
         checkpoint_ff: bool = False,
     ) -> torch.Tensor:
         # Input and output are t-sharded under time parallelism.
@@ -703,6 +709,8 @@ class DiT(torch.nn.Module):
         backbone_pixel_attention: bool = False,
         pixel_attn_impl: int = 1,
         drop_path_zero_first_n_blocks: int = 0,
+        temporal_causal: bool = False,
+        temporal_rope: bool = True,
     ):
         """
         Args:
@@ -858,6 +866,9 @@ class DiT(torch.nn.Module):
                     norm_eps=norm_eps,
                     drop_path=drop_path_schedule[i],
                     temporal_attention=temporal_attention,
+                    time_length=time_length,
+                    temporal_causal=temporal_causal,
+                    temporal_rope=temporal_rope,
                     linear_temporal_attention=linear_temporal_attention,
                     temporal_attn_legacy_scaling_bug=temporal_attn_legacy_scaling_bug,
                     temporal_causal_window=temporal_causal_window,
@@ -1137,7 +1148,7 @@ class DiT(torch.nn.Module):
         cross_attention_kwargs: Dict[str, Any] = None,
         unified_obs: UnifiedObservation | None = None,
         timestamp=None,
-        is_causal: bool = False,
+        is_causal: bool | None = None,
         subdomain: Subdomain | None = None,
         level_localize: int | None = None,
         input_t_sharded: bool = True,

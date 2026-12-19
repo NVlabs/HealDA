@@ -6,15 +6,18 @@ cleanly."""
 import importlib.util
 import subprocess
 import sys
+from unittest.mock import patch
 
 import pytest
 import torch
 
 from healda.models.attention import (
+    TEMPORAL_ATTN_AUTO,
     TEMPORAL_ATTN_CUTEDSL,
     TEMPORAL_ATTN_EINSUM,
     TemporalAttention,
 )
+from healda.models.kernels.cutedsl_arch import unsupported_arch_reasons
 
 # Scoped per test rather than module-wide: the selector-wiring, checkpoint-compatibility and
 # invalid-selector tests are pure Python and should still run on a CPU-only job.
@@ -23,7 +26,7 @@ requires_cuda = pytest.mark.skipif(
 )
 # Without this the backend silently falls back to einsum and the cutedsl case passes vacuously.
 requires_cutedsl = pytest.mark.skipif(
-    importlib.util.find_spec("cutlass") is None,
+    importlib.util.find_spec("cutlass") is None or bool(unsupported_arch_reasons()),
     reason="cutedsl temporal attention is not available in this build",
 )
 
@@ -36,12 +39,14 @@ BACKENDS = [
         TEMPORAL_ATTN_CUTEDSL,
         1536,
         12,
-        "cutedsl temporal kernels disabled",
+        "Temporal backend unavailable",
         id="cutedsl",
         marks=requires_cutedsl,
     ),
 ]
 UNSUPPORTED_CONFIGS = [
+    {"time_length": 12},
+    {"is_causal": False},
     {"linear_attention": False},
     {"use_rope": False},
     {"causal_window": 4},
@@ -63,8 +68,10 @@ def _module(impl, dim, heads, **kwargs):
 @pytest.mark.parametrize("impl,dim,heads,_warn", BACKENDS)
 @requires_cuda
 def test_matches_einsum_forward_and_backward(impl, dim, heads, _warn):
-    einsum = _module(TEMPORAL_ATTN_EINSUM, dim, heads)
-    kernel = _module(impl, dim, heads)
+    from healda.models.kernels import cutedsl_temporal_attention as cute
+
+    einsum = _module(TEMPORAL_ATTN_EINSUM, dim, heads, is_causal=True)
+    kernel = _module(impl, dim, heads, time_length=FRAMES, is_causal=True)
     assert kernel.temporal_attn_impl == impl, "expected this backend to be enabled here"
     kernel.load_state_dict(einsum.state_dict())
 
@@ -72,9 +79,13 @@ def test_matches_einsum_forward_and_backward(impl, dim, heads, _warn):
     a = x.detach().requires_grad_(True)
     b = x.detach().requires_grad_(True)
 
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        want = einsum(a, is_causal=True)
-        got = kernel(b, is_causal=True)
+    with (
+        torch.autocast("cuda", dtype=torch.bfloat16),
+        patch.object(cute, "run_forward", wraps=cute.run_forward) as launch,
+    ):
+        want = einsum(a)
+        got = kernel(b)
+        launch.assert_called_once()
     seed = torch.randn_like(want)
     want.backward(seed)
     got.backward(seed)
@@ -118,7 +129,7 @@ CUTE_DIM, CUTE_HEADS = 1536, 12
 @requires_cutedsl
 def test_cutedsl_unsupported_shapes_fall_back(embed_dim, num_heads):
     """The kernels bake in 12 heads x 128 head dim; anything else must not dispatch."""
-    with pytest.warns(UserWarning, match="cutedsl temporal kernels disabled"):
+    with pytest.warns(UserWarning, match="Temporal backend unavailable"):
         m = TemporalAttention(
             embed_dim=embed_dim,
             num_heads=num_heads,
@@ -129,30 +140,30 @@ def test_cutedsl_unsupported_shapes_fall_back(embed_dim, num_heads):
 
 
 @pytest.mark.parametrize(
-    "shape,dtype",
+    "shape,dtype,causal",
     [
-        ((2, FRAMES, 128, CUTE_DIM), torch.bfloat16),  # batch != 1
-        (
-            (1, FRAMES // 2, 128, CUTE_DIM),
-            torch.bfloat16,
-        ),  # frames != FRAMES, still pow2
-        ((1, FRAMES - 1, 128, CUTE_DIM), torch.bfloat16),  # frames != FRAMES, not pow2
-        ((1, FRAMES, 128, CUTE_DIM), torch.float32),  # kernels are bf16-only
+        ((2, FRAMES, 128, CUTE_DIM), torch.bfloat16, True),
+        ((1, FRAMES // 2, 128, CUTE_DIM), torch.bfloat16, True),
+        ((1, FRAMES - 1, 128, CUTE_DIM), torch.bfloat16, True),
+        ((1, FRAMES, 128, CUTE_DIM), torch.float32, True),
+        ((1, FRAMES, 128, CUTE_DIM), torch.bfloat16, False),
     ],
 )
 @requires_cuda
 @requires_cutedsl
-def test_cutedsl_runtime_fallbacks_match_einsum(shape, dtype):
-    """frames, batch and dtype are only known per call, so those guards live in forward."""
+def test_cutedsl_runtime_fallbacks_match_einsum(shape, dtype, causal):
+    """Inference can override the training shape, dtype or mask."""
     einsum = _module(TEMPORAL_ATTN_EINSUM, CUTE_DIM, CUTE_HEADS)
-    cute = _module(TEMPORAL_ATTN_CUTEDSL, CUTE_DIM, CUTE_HEADS)
+    cute = _module(
+        TEMPORAL_ATTN_CUTEDSL, CUTE_DIM, CUTE_HEADS, time_length=FRAMES, is_causal=True
+    )
     cute.load_state_dict(einsum.state_dict())
 
     x = torch.randn(*shape, device="cuda", dtype=dtype)
     with torch.autocast(
         "cuda", dtype=torch.bfloat16, enabled=(dtype == torch.bfloat16)
     ):
-        got, want = cute(x, is_causal=True), einsum(x, is_causal=True)
+        got, want = cute(x, is_causal=causal), einsum(x, is_causal=causal)
 
     rel = (got.float() - want.float()).abs().max() / want.float().abs().max()
     assert rel < 0.02, f"{shape}/{dtype} fallback is numerically wrong, rel={rel}"
@@ -163,26 +174,39 @@ def test_cutedsl_runtime_fallbacks_match_einsum(shape, dtype):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("impl", [TEMPORAL_ATTN_EINSUM, TEMPORAL_ATTN_CUTEDSL])
+@pytest.mark.parametrize(
+    "impl", [TEMPORAL_ATTN_EINSUM, TEMPORAL_ATTN_CUTEDSL, TEMPORAL_ATTN_AUTO]
+)
 def test_get_model_forwards_the_temporal_attn_selector(monkeypatch, impl):
     """The config value must reach DiT. The constructor is intercepted because dit-5B-d128,
     the only architecture the CuTe DSL kernels serve, is too large to instantiate."""
     import healda.models as models
-    from healda.config.models import ModelConfigV1
+    from healda.config.models import ARCHITECTURES, ModelConfigV1
 
     seen = {}
     monkeypatch.setattr(models.dit, "DiT", lambda *a, **kw: seen.update(kw) or object())
 
-    for arch in ("dit-5B-d128", "dit-l_reg_hpx6"):
+    for arch in ARCHITECTURES:
         seen.clear()
         models.get_model(
             ModelConfigV1(
-                architecture=arch, dit_temporal_attention=True, fused_temporal_attn=impl
+                architecture=arch,
+                dit_temporal_attention=True,
+                fused_temporal_attn=impl,
+                dit_temporal_attention_causal=True,
+                dit_temporal_attention_rope=False,
+                temporal_causal_window=4,
+                linear_temporal_attention=False,
             )
         )
         assert (
             seen.get("fused_temporal_attn") == impl
         ), f"{arch}: get_model dropped fused_temporal_attn"
+        assert seen["temporal_causal"] and not seen["temporal_rope"]
+        assert (
+            seen["temporal_causal_window"] == 4
+            and not seen["linear_temporal_attention"]
+        )
 
 
 @pytest.mark.parametrize(
@@ -201,13 +225,108 @@ def test_checkpoint_configs_stored_as_bool_still_load(stored, expected):
     assert int(cfg.fused_temporal_attn) == expected
 
 
+def test_auto_backend_is_local_to_construction(monkeypatch):
+    from healda.models import attention
+    from healda.models.dit import TransformerBlock
+
+    class CustomBackend:
+        def unsupported_reasons(self, config):
+            return []
+
+        def __call__(self, qkv, config, *, cos, sin):
+            assert config.is_causal and cos is sin is None
+            return qkv[..., :128]
+
+    backend = CustomBackend()
+    kwargs = dict(
+        dim=128,
+        num_attention_heads=2,
+        attention_head_dim=64,
+        emb_channels=32,
+        temporal_attention=True,
+        temporal_causal=True,
+        temporal_rope=False,
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(attention, "AUTO_TEMPORAL_BACKEND", backend)
+        custom = TransformerBlock(
+            **kwargs, fused_temporal_attn=TEMPORAL_ATTN_AUTO
+        ).temporal_attn
+    stock = TransformerBlock(**kwargs).temporal_attn
+    assert type(custom) is type(stock) is TemporalAttention
+    assert custom.backend is backend and stock.backend is not backend
+    custom.load_state_dict(stock.state_dict(), strict=True)
+    x = torch.randn(1, 3, 2, 128)
+    torch.testing.assert_close(custom(x), stock.proj(stock.qkv(x)[..., :128]))
+
+
+@pytest.mark.parametrize("rope", [False, True])
+def test_portable_auto_config_and_mask(monkeypatch, rope):
+    from healda.cli.train import TrainingLoop
+    from healda.config.models import ModelConfigV1
+    from healda.models import attention, get_model
+
+    monkeypatch.setattr(
+        attention, "AUTO_TEMPORAL_BACKEND", attention.CuTeTemporalBackend()
+    )
+    loop = TrainingLoop(
+        architecture="dit-test",
+        time_length=3,
+        dit_temporal_attention_causal=True,
+        dit_temporal_attention_rope=rope,
+        linear_temporal_attention=False,
+        dit_temporal_attention_window=2,
+        fused_temporal_attn=TEMPORAL_ATTN_AUTO,
+    )
+    cfg = ModelConfigV1.loads(TrainingLoop.loads(loop.dumps()).model_config.dumps())
+    with pytest.warns(UserWarning, match="Using einsum"):
+        layer = get_model(cfg).transformer_blocks[0].temporal_attn
+    assert (layer.rope is not None) == rope
+    assert layer.config.time_length == 3
+    assert layer.temporal_attn_impl == TEMPORAL_ATTN_EINSUM
+    qkv = torch.zeros(1, 3, 1, 384)
+    qkv[..., 256:] = torch.arange(3.0).view(1, 3, 1, 1)
+    torch.testing.assert_close(
+        layer._attend(qkv)[0, :, 0, 0], torch.tensor([0.0, 0.5, 1.5])
+    )
+    torch.testing.assert_close(layer._attend(qkv, False), torch.ones(1, 3, 1, 128))
+
+
+def test_legacy_no_rope_config():
+    from healda.cli.train import TrainingLoop
+    from healda.config.models import ModelConfigV1
+
+    for cls in (TrainingLoop, ModelConfigV1):
+        restored = cls.loads('{"fused_temporal_attn": 4}')
+        assert restored.fused_temporal_attn == TEMPORAL_ATTN_AUTO
+        assert not restored.dit_temporal_attention_rope
+
+
+def test_auto_on_older_device_uses_einsum(monkeypatch):
+    from healda.models import attention
+
+    monkeypatch.setattr(
+        attention, "AUTO_TEMPORAL_BACKEND", attention.CuTeTemporalBackend()
+    )
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda: (9, 0))
+    with pytest.warns(UserWarning, match="Using einsum"):
+        layer = TemporalAttention(
+            embed_dim=CUTE_DIM,
+            num_heads=CUTE_HEADS,
+            is_causal=True,
+            temporal_attn_impl=TEMPORAL_ATTN_AUTO,
+        )
+    assert isinstance(layer.backend, attention.EinsumTemporalBackend)
+
+
 def test_temporal_attn_impl_rejects_out_of_range():
-    with pytest.raises(ValueError, match="must be 0 or 2"):
+    with pytest.raises(ValueError, match="must be 0, 2 or 3"):
         TemporalAttention(
             embed_dim=CUTE_DIM,
             num_heads=CUTE_HEADS,
             linear_attention=True,
-            temporal_attn_impl=3,
+            temporal_attn_impl=99,
         )
 
 

@@ -782,16 +782,16 @@ FRAMES = 8
 
 # Empty list == this configuration is supported.
 def unsupported_reasons(
-    *, num_heads: int, head_dim: int, frames: int, batch: int
+    *, num_heads: int, head_dim: int, frames: int | None, batch: int | None
 ) -> list[str]:
     reasons = unsupported_arch_reasons()
     if num_heads != HEADS:
         reasons.append(f"num_heads=={HEADS} (got {num_heads})")
     if head_dim != HEAD_DIM:
         reasons.append(f"head_dim=={HEAD_DIM} (got {head_dim})")
-    if frames != FRAMES:
+    if frames is not None and frames != FRAMES:
         reasons.append(f"frames=={FRAMES} (got {frames})")
-    if batch != 1:
+    if batch is not None and batch != 1:
         # both kernels view the qkv buffer as (frames, x, width); a batch axis would alias.
         reasons.append(f"batch==1 (got {batch})")
     return reasons

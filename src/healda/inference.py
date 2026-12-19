@@ -274,7 +274,6 @@ class DAModel:
                     day_of_year=encodings["day_of_year"].to(self.device),
                     unified_obs=unified_obs,
                     timestamp=encodings["timestamp"].to(self.device),
-                    is_causal=self.loop.dit_temporal_attention_causal,
                 )
             if dynamo_counters["stats"]["unique_graphs"] != graphs_before:
                 # A compile leaves its tracing state as cyclic garbage that holds this

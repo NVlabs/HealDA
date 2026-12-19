@@ -3,6 +3,8 @@
 import functools
 import math
 import warnings
+from dataclasses import dataclass, replace
+from typing import Protocol
 
 import einops
 import torch
@@ -74,21 +76,18 @@ class RotaryPositionEmbedding(torch.nn.Module):
         Returns:
             torch.Tensor: Tensor with rotary position embedding applied
         """
-        seq_len = x.shape[1]
+        return self.apply_rotary_pos_emb(x, *self.tables(x.shape[1]))
 
-        # Ensure we don't exceed precomputed length
+    def tables(self, seq_len):
+        """Return the first seq_len rows of the registered RoPE buffers."""
         if seq_len > self.max_seq_len:
             raise ValueError(
                 f"Sequence length {seq_len} exceeds max_seq_len {self.max_seq_len}"
             )
+        return self.freqs_cos[:seq_len], self.freqs_sin[:seq_len]
 
-        # Get the relevant frequency matrices
-        freqs_cos = self.freqs_cos[:seq_len]  # [seq_len, head_dim]
-        freqs_sin = self.freqs_sin[:seq_len]  # [seq_len, head_dim]
-
-        return self._apply_rotary_pos_emb(x, freqs_cos, freqs_sin)
-
-    def _apply_rotary_pos_emb(self, x, freqs_cos, freqs_sin):
+    @staticmethod
+    def apply_rotary_pos_emb(x, freqs_cos, freqs_sin):
         """Apply rotary position embedding to input tensor x."""
         # x: [b, t, x, heads, head_dim
         # freqs_cos, freqs_sin: [t, head_dim//2]
@@ -141,9 +140,130 @@ def mask_causal(attn, linear: bool = True, window: int | None = None):
 # Temporal-attention implementation selector.
 TEMPORAL_ATTN_EINSUM = 0
 TEMPORAL_ATTN_CUTEDSL = 2
+TEMPORAL_ATTN_AUTO = 3
 
-# The CuTe DSL kernels are generated for exactly this many frames.
-FRAMES = 8
+
+@dataclass(frozen=True)
+class TemporalAttentionConfig:
+    num_heads: int
+    head_dim: int
+    time_length: int | None
+    is_causal: bool | None
+    use_rope: bool
+    linear_attention: bool
+    causal_window: int | None
+    legacy_scaling: bool
+
+
+class TemporalAttentionBackend(Protocol):
+    """A stateless operation on packed [B,T,X,3C] between the two projections."""
+
+    def unsupported_reasons(self, config: TemporalAttentionConfig) -> list[str]:
+        """Report incompatibilities once at layer construction."""
+        ...
+
+    def __call__(
+        self,
+        qkv: torch.Tensor,
+        config: TemporalAttentionConfig,
+        *,
+        cos: torch.Tensor | None,
+        sin: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """Return [B,T,X,C], using einsum for unsupported inputs or causal overrides."""
+        ...
+
+
+class EinsumTemporalBackend:
+    def unsupported_reasons(self, config):
+        return []
+
+    def __call__(self, qkv, config, *, cos, sin):
+        q, k, v = einops.rearrange(
+            qkv,
+            "b t x (n heads c) -> n b t x heads c",
+            n=3,
+            heads=config.num_heads,
+        )
+        if cos is not None:
+            q = RotaryPositionEmbedding.apply_rotary_pos_emb(q, cos, sin)
+            k = RotaryPositionEmbedding.apply_rotary_pos_emb(k, cos, sin)
+
+        scale_dim = (
+            k.shape[1]
+            if config.linear_attention and config.legacy_scaling
+            else k.shape[-1]
+        )
+        attn = torch.einsum(
+            "b q x h c, b k x h c -> b q k x h", q, k / math.sqrt(scale_dim)
+        )
+        if config.is_causal:
+            attn = mask_causal(
+                attn, linear=config.linear_attention, window=config.causal_window
+            )
+        if not config.linear_attention:
+            attn = attn.softmax(2)
+        out = einops.einsum(attn, v, "b q k x h, b k x h c -> b q x h c")
+        return einops.rearrange(out, "b t x h c -> b t x (h c)")
+
+
+class CuTeTemporalBackend:
+    """The fixed eight-frame causal kernel tiles pixels in pairs."""
+
+    def unsupported_reasons(self, config):
+        from healda.models.kernels import unsupported_reasons
+
+        reasons = unsupported_reasons(
+            num_heads=config.num_heads,
+            head_dim=config.head_dim,
+            frames=config.time_length,
+            batch=None,
+        )
+        if config.is_causal is False:
+            reasons.append("requires causal attention")
+        if not config.linear_attention:
+            reasons.append("requires linear attention")
+        if not config.use_rope:
+            reasons.append("requires RoPE")
+        if config.causal_window is not None:
+            reasons.append("requires an unbounded window")
+        if config.legacy_scaling:
+            reasons.append("requires standard scaling")
+        return reasons
+
+    def __call__(self, qkv, config, *, cos, sin):
+        from healda.models.kernels.cutedsl_arch import MIN_CAPABILITY
+
+        if not (
+            qkv.is_cuda
+            and qkv.dtype == torch.bfloat16
+            and qkv.is_contiguous()
+            and torch.cuda.get_device_capability(qkv.device) >= MIN_CAPABILITY
+            and self._supports_layout(qkv, config)
+        ):
+            return _EINSUM(qkv, config, cos=cos, sin=sin)
+        if cos is not None:
+            cos, sin = cos.float(), sin.float()
+        return self._run(qkv, config, cos, sin)
+
+    def _supports_layout(self, qkv, config):
+        return (
+            config.is_causal
+            and qkv.shape[:2] == (1, 8)
+            and qkv.shape[2] % 2 == 0
+            and 0 < qkv.numel() < 2**31
+        )
+
+    def _run(self, qkv, config, cos, sin):
+        from healda.models.kernels import fused_cutedsl
+
+        return fused_cutedsl(qkv, config.num_heads, cos, sin, True)
+
+
+_EINSUM = EinsumTemporalBackend()
+_CUTEDSL = CuTeTemporalBackend()
+# Applications can install a different auto backend before constructing the model.
+AUTO_TEMPORAL_BACKEND: TemporalAttentionBackend = _CUTEDSL
 
 
 class TemporalAttention(torch.nn.Module):
@@ -158,6 +278,8 @@ class TemporalAttention(torch.nn.Module):
         linear_attention=True,
         temporal_attn_legacy_scaling_bug=False,
         causal_window: int | None = None,
+        time_length: int | None = None,
+        is_causal: bool | None = None,
         temporal_attn_impl: int = TEMPORAL_ATTN_EINSUM,
     ) -> None:
         """Temporal self-attention over the time dimension of (b, t, x, c) tensors.
@@ -177,140 +299,63 @@ class TemporalAttention(torch.nn.Module):
             causal_window: When set (and the forward pass is causal), restrict each
                 frame to attend to itself and the previous ``causal_window - 1``
                 frames. ``None`` is unbounded causal attention.
-            temporal_attn_impl: Which implementation to use for the region between the qkv
-                and output projections. ``TEMPORAL_ATTN_EINSUM`` (0) or
-                ``TEMPORAL_ATTN_CUTEDSL`` (2). A CuTe DSL request that cannot be served
-                falls back to the einsum path with a warning; see
-                ``healda.models.kernels.unsupported_reasons``.
+            time_length: Global frame count before time sharding, if known.
+            is_causal: Mask future frames. Unspecified layers default to bidirectional
+                attention and allow the caller to supply the mask at runtime.
+            temporal_attn_impl: Einsum (0), CuTe DSL (2) or auto (3), with einsum fallback.
         """
         super().__init__()
         self._time_parallel_group = None
         self.qkv = torch.nn.Linear(embed_dim, embed_dim * 3)
         self.proj = torch.nn.Linear(embed_dim, embed_dim)
-        self.num_heads = num_heads
-        self.use_rope = use_rope
-        self.head_dim = embed_dim // num_heads
-        self.linear_attention = linear_attention
-        self.temporal_attn_legacy_scaling_bug = temporal_attn_legacy_scaling_bug
-        self.causal_window = causal_window
-        # Requirements of the fused path; anything else falls back to the einsums.
-        unsupported = [
-            name
-            for name, ok in (
-                ("linear_attention=True", linear_attention),
-                ("use_rope=True", use_rope),
-                ("causal_window=None", causal_window is None),
-                (
-                    "temporal_attn_legacy_scaling_bug=False",
-                    not temporal_attn_legacy_scaling_bug,
-                ),
+        self.config = TemporalAttentionConfig(
+            num_heads=num_heads,
+            head_dim=embed_dim // num_heads,
+            time_length=time_length,
+            is_causal=is_causal,
+            use_rope=use_rope,
+            linear_attention=linear_attention,
+            causal_window=causal_window,
+            legacy_scaling=temporal_attn_legacy_scaling_bug,
+        )
+        self.rope = (
+            RotaryPositionEmbedding(
+                self.config.head_dim, base=rope_base, max_seq_len=max_seq_len
             )
-            if not ok
-        ]
-        impl = int(temporal_attn_impl)
-        # 1 selected a backend that has been removed.
-        if impl == 1:
+            if use_rope
+            else None
+        )
+        # Legacy selector 1 referred to a removed implementation.
+        impl = TEMPORAL_ATTN_EINSUM if temporal_attn_impl == 1 else temporal_attn_impl
+        backends = {
+            TEMPORAL_ATTN_EINSUM: _EINSUM,
+            TEMPORAL_ATTN_CUTEDSL: _CUTEDSL,
+            TEMPORAL_ATTN_AUTO: AUTO_TEMPORAL_BACKEND,
+        }
+        if impl not in backends:
+            raise ValueError(f"temporal_attn_impl must be 0, 2 or 3; got {impl!r}")
+        reasons = backends[impl].unsupported_reasons(self.config)
+        if reasons:
+            warnings.warn(
+                f"Temporal backend unavailable: {', '.join(reasons)}. Using einsum.",
+                stacklevel=2,
+            )
             impl = TEMPORAL_ATTN_EINSUM
-        if impl not in (TEMPORAL_ATTN_EINSUM, TEMPORAL_ATTN_CUTEDSL):
-            raise ValueError(
-                f"temporal_attn_impl must be 0 or 2; got {temporal_attn_impl!r}"
-            )
-
-        # frames and batch are only known per call and are re-checked in forward.
-        if impl == TEMPORAL_ATTN_CUTEDSL:
-            from healda.models.kernels import unsupported_reasons
-
-            blockers = unsupported + unsupported_reasons(
-                num_heads=num_heads, head_dim=self.head_dim, frames=FRAMES, batch=1
-            )
-            if blockers:
-                impl = TEMPORAL_ATTN_EINSUM
-                warnings.warn(
-                    "cutedsl temporal kernels disabled: they require "
-                    f"{', '.join(blockers)}. Falling back to the einsum path.",
-                    stacklevel=2,
-                )
-
         self.temporal_attn_impl = impl
-
-        # Initialize RoPE if enabled
-        if self.use_rope:
-            self.rope = RotaryPositionEmbedding(
-                head_dim=self.head_dim, base=rope_base, max_seq_len=max_seq_len
-            )
-        else:
-            self.rope = None
-        if impl == TEMPORAL_ATTN_CUTEDSL:
-            # The kernels want contiguous fp32 trig tables for exactly FRAMES frames. Slicing
-            # and casting per call costs ~3.5us against a ~50us kernel, so do it once. Buffers
-            # (not plain attributes) so they follow .cuda()/.to(); non-persistent so they stay
-            # out of state_dict.
-            self.register_buffer(
-                "_cutedsl_cos",
-                self.rope.freqs_cos[:FRAMES].contiguous().float(),
-                persistent=False,
-            )
-            self.register_buffer(
-                "_cutedsl_sin",
-                self.rope.freqs_sin[:FRAMES].contiguous().float(),
-                persistent=False,
-            )
+        self.backend = backends[impl]
 
     @torch.compile
-    def forward(self, x, is_causal: bool = False):
-        # ensure the data is contiguous in time first if we are using separable parallelism
-        qkv = self.qkv(x)
-        # frames, batch, pixel count and dtype are only known here. The kernels are generated
-        # for (batch 1, FRAMES frames, bfloat16) and tile pixels in pairs, so an odd pixel
-        # count would leave the last pixel unwritten. Anything else falls through to the einsums.
-        if (
-            self.temporal_attn_impl == TEMPORAL_ATTN_CUTEDSL
-            and is_causal
-            and qkv.shape[0] == 1
-            and qkv.shape[1] == FRAMES
-            and qkv.shape[2] % 2 == 0
-            and qkv.dtype == torch.bfloat16
-        ):
-            from healda.models.kernels import fused_cutedsl
+    def forward(self, x, is_causal: bool | None = None):
+        return self.proj(self._attend(self.qkv(x), is_causal))
 
-            out = fused_cutedsl(
-                qkv, self.num_heads, self._cutedsl_cos, self._cutedsl_sin, True
-            )
-            return self.proj(out)
-        q, k, v = einops.rearrange(
-            qkv,
-            "b t x (n heads c) -> n b t x heads c",
-            n=3,
-            heads=self.num_heads,
+    def _attend(self, qkv, is_causal=None):
+        config = self.config
+        if is_causal is not None and is_causal != config.is_causal:
+            config = replace(config, is_causal=is_causal)
+        cos, sin = (
+            self.rope.tables(qkv.shape[1]) if self.rope is not None else (None, None)
         )
-
-        # Apply RoPE to queries and keys if enabled
-        if self.rope is not None:
-            q = self.rope(q)
-            k = self.rope(k)
-
-        if self.linear_attention:
-            scale_dim = (
-                k.shape[1] if self.temporal_attn_legacy_scaling_bug else k.shape[-1]
-            )
-        else:
-            scale_dim = k.shape[-1]
-
-        attn = torch.einsum(
-            "b q x h c, b k x h c -> b q k x h", q, k / math.sqrt(scale_dim)
-        )
-
-        if is_causal:
-            attn = mask_causal(
-                attn, linear=self.linear_attention, window=self.causal_window
-            )
-        if not self.linear_attention:
-            attn = attn.softmax(2)
-
-        out = einops.einsum(attn, v, "b q k x h, b k x h c -> b q x h c")
-        out = einops.rearrange(out, "b t x h c -> b t x (h c)")
-        out = self.proj(out)
-        return out
+        return self.backend(qkv, config, cos=cos, sin=sin)
 
 
 def _set_transformer_engine_domain_parallel_group(attn, group):

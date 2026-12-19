@@ -40,6 +40,15 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
     sensor_embedder_config = config.sensor_embedder_config
     # TODO remove embed_v2 option flag since it is redundant with sensor config
     embed_v2 = sensor_embedder_config is not None and config.sensors is not None
+    temporal = dict(
+        temporal_attention=config.dit_temporal_attention,
+        temporal_causal=config.dit_temporal_attention_causal,
+        temporal_rope=config.dit_temporal_attention_rope,
+        linear_temporal_attention=config.linear_temporal_attention,
+        temporal_attn_legacy_scaling_bug=config.temporal_attn_legacy_scaling_bug,
+        temporal_causal_window=config.temporal_causal_window,
+        fused_temporal_attn=config.fused_temporal_attn,
+    )
 
     if config.architecture == "dit-b_reg_hpx6":
         return dit.DiT(
@@ -63,7 +72,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             label_dropout=config.label_dropout,
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
-            temporal_attention=config.dit_temporal_attention,
+            **temporal,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             sensor_embedder_config=sensor_embedder_config,
@@ -72,8 +81,6 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             qk_rms_norm=config.qk_rms_norm,
             allow_nans_condition=config.allow_nans_condition,
             as_vit=config.as_vit,
-            linear_temporal_attention=config.linear_temporal_attention,
-            temporal_attn_legacy_scaling_bug=config.temporal_attn_legacy_scaling_bug,
         )
     elif config.architecture == "dit-test":
         """dit with configs for fast testing"""
@@ -98,7 +105,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             label_dropout=config.label_dropout,
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
-            temporal_attention=config.dit_temporal_attention,
+            **temporal,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             compile_dit=config.compile_dit,
@@ -107,8 +114,6 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             sensor_embedder_config=sensor_embedder_config,
             sensors=config.sensors,
             as_vit=config.as_vit,
-            linear_temporal_attention=config.linear_temporal_attention,
-            temporal_attn_legacy_scaling_bug=config.temporal_attn_legacy_scaling_bug,
         )
     elif config.architecture == "dit-l_reg_hpx6":
         return dit.DiT(
@@ -132,7 +137,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            temporal_attention=config.dit_temporal_attention,
+            **temporal,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             sensor_embedder_config=sensor_embedder_config,
@@ -141,10 +146,6 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             compile_dit=config.compile_dit,
             allow_nans_condition=config.allow_nans_condition,
             as_vit=config.as_vit,
-            linear_temporal_attention=config.linear_temporal_attention,
-            temporal_attn_legacy_scaling_bug=config.temporal_attn_legacy_scaling_bug,
-            temporal_causal_window=config.temporal_causal_window,
-            fused_temporal_attn=config.fused_temporal_attn,
         )
     elif config.architecture == "dit-5B" or config.architecture.startswith(
         "dit-5B-d128"
@@ -173,7 +174,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            temporal_attention=config.dit_temporal_attention,
+            **temporal,
             qk_rms_norm=config.qk_rms_norm,
             compile_dit=config.compile_dit,
             allow_nans_condition=config.allow_nans_condition,
@@ -184,10 +185,6 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             emb_channels=config.emb_channels,
             noise_channels=config.noise_channels,
             as_vit=config.as_vit,
-            linear_temporal_attention=config.linear_temporal_attention,
-            temporal_attn_legacy_scaling_bug=config.temporal_attn_legacy_scaling_bug,
-            temporal_causal_window=config.temporal_causal_window,
-            fused_temporal_attn=config.fused_temporal_attn,
             fused_qk_norm=config.fused_qk_norm,
             attention_backend=config.attention_backend,
             add_calendar=config.add_calendar,
@@ -218,7 +215,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            temporal_attention=config.dit_temporal_attention,
+            **temporal,
             qk_rms_norm=config.qk_rms_norm,
             compile_dit=config.compile_dit,
             allow_nans_condition=config.allow_nans_condition,
@@ -229,8 +226,6 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             emb_channels=config.emb_channels,
             noise_channels=config.noise_channels,
             as_vit=config.as_vit,
-            linear_temporal_attention=config.linear_temporal_attention,
-            temporal_attn_legacy_scaling_bug=config.temporal_attn_legacy_scaling_bug,
         )
     elif config.architecture == "dit-10B_reg_hpx6":
         return dit.DiT(
@@ -254,7 +249,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            temporal_attention=config.dit_temporal_attention,
+            **temporal,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             sensor_embedder_config=sensor_embedder_config,
@@ -263,8 +258,6 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             compile_dit=config.compile_dit,
             allow_nans_condition=config.allow_nans_condition,
             as_vit=config.as_vit,
-            linear_temporal_attention=config.linear_temporal_attention,
-            temporal_attn_legacy_scaling_bug=config.temporal_attn_legacy_scaling_bug,
         )
     elif config.architecture == "dit-l_reg_hpx6_per_sensor":
         return dit.DiT(
@@ -289,7 +282,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             group_norm_eps=config.group_norm_eps,
             use_gains=config.pos_emb_gains,
             time_length=config.time_length,
-            temporal_attention=config.dit_temporal_attention,
+            **temporal,
             embed_v2=embed_v2,
             obs_hpx_level=config.obs_hpx_level,
             sensor_embedder_config=sensor_embedder_config,
@@ -300,8 +293,6 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
             as_vit=config.as_vit,
             emb_channels=config.emb_channels,
             noise_channels=config.noise_channels,
-            linear_temporal_attention=config.linear_temporal_attention,
-            temporal_attn_legacy_scaling_bug=config.temporal_attn_legacy_scaling_bug,
         )
     else:
         raise NotImplementedError(config.architecture)

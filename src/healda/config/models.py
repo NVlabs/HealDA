@@ -39,6 +39,13 @@ def _filter_to_dataclass_fields(d: dict, cls) -> dict:
     return {k: v for k, v in d.items() if k in valid_fields}
 
 
+def migrate_temporal_attention(fields: dict) -> None:
+    """Decode the legacy auto-without-RoPE selector before backend selection."""
+    if fields.get("fused_temporal_attn") == 4:
+        fields["fused_temporal_attn"] = 3
+        fields["dit_temporal_attention_rope"] = False
+
+
 # Checkpoints written before the rename store the sounder thinning as an nside.
 def migrate_obs_config_fields(obs: dict) -> dict:
     if "nnja_thin_nside" not in obs:
@@ -322,7 +329,7 @@ class ModelConfigV1:
     # False for wrappers that supply their own calendar at a finer grid (latlon_decode).
     add_calendar: bool = True
     linear_temporal_attention: bool = True
-    # Temporal-attention implementation: 0 einsum, 2 CuTe DSL kernels.
+    # Temporal backend preference: 0 einsum, 2 CuTe DSL, 3 auto.
     fused_temporal_attn: int = 0
     # Disk spatial attention: q/k RMSNorm + head split as one CuTe DSL kernel.
     fused_qk_norm: bool = False
@@ -340,16 +347,20 @@ class ModelConfigV1:
         default_factory=SensorEmbedderConfig
     )
     sensors: dict[str, ModelSensorConfig] | None = None
+    dit_temporal_attention_causal: bool = False
+    dit_temporal_attention_rope: bool = True
 
     def dumps(self):
         return json.dumps(dataclasses.asdict(self))
 
     @classmethod
     def loads(cls, s):
-        d = json.loads(s)
+        return cls.from_dict(json.loads(s))
 
-        # Filter out fields that aren't in the current model config definition
-        d = _filter_to_dataclass_fields(d, cls)
+    @classmethod
+    def from_dict(cls, fields: dict):
+        d = _filter_to_dataclass_fields(fields, cls)
+        migrate_temporal_attention(d)
 
         if isinstance(d.get("obs_config"), dict):
             d["obs_config"] = ObsConfig(
@@ -359,7 +370,7 @@ class ModelConfigV1:
             )
 
         if isinstance(d.get("sensor_embedder_config"), dict):
-            embed_cfg = d["sensor_embedder_config"]
+            embed_cfg = d["sensor_embedder_config"].copy()
             # Backwards compat: old checkpoints had sensors/sensor_config nested inside
             # Move it to top-level ModelConfigV1.sensors
             nested_sensors = embed_cfg.pop("sensors", None) or embed_cfg.pop(

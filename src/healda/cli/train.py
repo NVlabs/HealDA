@@ -30,6 +30,7 @@ from healda.config.models import (
     SensorEmbedderConfig,
     ir_preset_name,
     migrate_obs_config_fields,
+    migrate_temporal_attention,
 )
 from healda.training.providers import DATASET_PROVIDERS, dataset_provider
 from healda.utils import signals
@@ -299,11 +300,11 @@ class TrainingLoop(loop.TrainingLoopBase):
     compile_dit: bool = False  # Enable torch.compile for DiT _forward_DiT
     dit_temporal_attention: bool = True  # if False, spatial attention only
     dit_temporal_attention_causal: bool = True  # if False then full attention
+    dit_temporal_attention_rope: bool = True
     # Number of frames each frame can attend to (including itself) in temporal
     # attention; only used when dit_temporal_attention_causal=True. None means full context.
     dit_temporal_attention_window: int | None = None
-    # Temporal-attention body: 0 einsum, 2 CuTe DSL kernels. Configurations the CuTe DSL kernels
-    # cannot serve warn and fall back to einsum.
+    # Temporal backend preference: 0 einsum, 2 CuTe DSL, 3 auto.
     fused_temporal_attn: int = 0
     # Disk spatial attention: q/k RMSNorm + head split as one CuTe DSL kernel. Configurations
     # the kernel cannot serve warn and fall back.
@@ -1160,7 +1161,6 @@ class TrainingLoop(loop.TrainingLoopBase):
             residual_stats=self.residual_channel_stats,
             background_stats=self.background_channel_stats,
             residual_base_index=self.residual_base_index,
-            is_causal=self.dit_temporal_attention_causal,
             huber_delta=self.huber_delta,
             loss_type=self.loss_type,
             loss_weights=self.loss_weights,
@@ -1308,6 +1308,7 @@ class TrainingLoop(loop.TrainingLoopBase):
     @classmethod
     def loads(cls, s):
         fields = json.loads(s)
+        migrate_temporal_attention(fields)
         # remove any old fields from some older checkpoints
 
         # TODO: remove
@@ -1456,6 +1457,8 @@ class TrainingLoop(loop.TrainingLoopBase):
             emb_channels=self.emb_channels,
             noise_channels=self.noise_channels,
             linear_temporal_attention=self.linear_temporal_attention,
+            dit_temporal_attention_causal=self.dit_temporal_attention_causal,
+            dit_temporal_attention_rope=self.dit_temporal_attention_rope,
             temporal_attn_legacy_scaling_bug=self.temporal_attn_legacy_scaling_bug,
             temporal_causal_window=self.dit_temporal_attention_window,
             fused_temporal_attn=self.fused_temporal_attn,

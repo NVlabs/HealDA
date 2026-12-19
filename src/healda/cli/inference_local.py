@@ -774,7 +774,6 @@ def _run_in_temporary_directory(tmpdir):
                     day_of_year=day_of_year,
                     unified_obs=unified_obs,
                     timestamp=timestamp,
-                    is_causal=loop.dit_temporal_attention_causal,
                 )
             timer.mark("forward")
             pred = prediction.out
