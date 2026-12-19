@@ -695,10 +695,9 @@ class DiskSpatialAttention(torch.nn.Module):
 
             return qk_norm_split_heads(qkv, _rms_norm_eps(self.norm_q))
         bt, x, _ = qkv.shape
-        # Strided views in flex_attention's (bt, h, x, d) order.
-        q, k, v = qkv.view(bt, x, 3, self.num_heads, self.head_dim).permute(
-            2, 0, 3, 1, 4
-        )
+        # Unbinding first avoids an Inductor copy of the packed dQKV gradient.
+        q, k, v = qkv.view(bt, x, 3, self.num_heads, self.head_dim).unbind(2)
+        q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
         if self.norm_q is not None:
             q = self.norm_q(q).to(v.dtype)
             k = self.norm_k(k).to(v.dtype)

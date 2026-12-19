@@ -140,6 +140,23 @@ def test_fp32_is_rejected_with_a_readable_message():
         module(torch.randn(1, 1, 12 * 4**3, 128, device="cuda"))
 
 
+def test_split_heads_preserves_qkv_views_and_packed_gradient():
+    attn = DiskSpatialAttention(
+        query_dim=32, heads=4, dim_head=8, radius_deg=21.0, pixel_order="nest"
+    )
+    qkv = torch.randn(2, 7, 3 * 32, requires_grad=True)
+    actual = attn._split_heads(qkv)
+    expected = tuple(qkv.view(2, 7, 3, 4, 8).permute(2, 0, 3, 1, 4))
+    for got, ref in zip(actual, expected, strict=True):
+        assert got.data_ptr() == ref.data_ptr()
+        torch.testing.assert_close(got, ref, rtol=0, atol=0, check_stride=True)
+
+    grads = [torch.randn_like(t) for t in expected]
+    (packed,) = torch.autograd.grad(actual, qkv, grads)
+    (reference,) = torch.autograd.grad(expected, qkv, grads)
+    assert torch.equal(packed, reference)
+
+
 @requires_gpu
 def test_fused_qk_norm_matches_unfused_path():
     from healda.models.kernels import qk_norm_unsupported_reasons
