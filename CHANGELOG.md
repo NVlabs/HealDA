@@ -8,6 +8,8 @@ All notable changes are documented in this file. The format is based on
 
 ### Added
 
+- Optional GPS-RO quality check: drop an occultation whose normalised levels exceed a sigma limit (`nnja_gpsro_max_abs_sigma`, off by default).
+
 ### Changed
 
 - README and citation point to the HealDA v2 paper.

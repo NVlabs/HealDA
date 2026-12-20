@@ -138,6 +138,8 @@ class ObsConfig:
     nnja_sat_thin_hpx_level: int | None = 6
     # GPS-RO receiving satellites (BUFR SAIDs) to keep: "full" or the 2024-derived "legacy".
     nnja_gpsro_saids: str = "legacy"
+    # Drop a GPS-RO occultation if any level normalises beyond this many sigma; None keeps all.
+    nnja_gpsro_max_abs_sigma: float | None = None
     # Load surface wind types 280/281/287
     nnja_surface_winds: bool = False
     # Largest PrepBUFR quality marker the conventional loader keeps; None disables the cut.
@@ -199,6 +201,13 @@ class ObsConfig:
                 f'nnja_gpsro_saids must be "full" or "legacy", got '
                 f"{self.nnja_gpsro_saids!r}"
             )
+        if self.nnja_gpsro_max_abs_sigma is not None and not (
+            self.nnja_gpsro_max_abs_sigma > 0
+        ):
+            raise ValueError(
+                "nnja_gpsro_max_abs_sigma must be None or positive, got "
+                f"{self.nnja_gpsro_max_abs_sigma}"
+            )
         if self.nnja_max_quality_mark is not None and not (
             0 <= self.nnja_max_quality_mark <= 15
         ):
@@ -206,6 +215,8 @@ class ObsConfig:
                 "nnja_max_quality_mark must be None or in [0, 15], got "
                 f"{self.nnja_max_quality_mark}"
             )
+        if self.nnja_gpsro_max_abs_sigma is not None and not self.use_nnja_conv:
+            raise ValueError("nnja_gpsro_max_abs_sigma requires use_nnja_conv=True")
         if self.nnja_wind_dropout and not self.use_nnja_conv:
             raise ValueError("nnja_wind_dropout requires use_nnja_conv=True")
         if self.nnja_surface_pressure_dropout and not self.use_nnja_conv:

@@ -151,6 +151,25 @@ def _set_typed_column(table: pa.Table, field: pa.Field, values) -> pa.Table:
     )
 
 
+def gpsro_profiles_within(table: pa.Table, max_abs_sigma: float) -> np.ndarray:
+    """Keep mask dropping GPS-RO occultations with any level beyond the limit."""
+    gps = np.asarray(table["Platform_ID"]) == sensors.PLATFORM_NAME_TO_ID["gps"]
+    value = np.abs(np.asarray(table["Observation"], dtype=np.float32))
+    bad = gps & ~(value <= max_abs_sigma)  # NaN counts as bad
+    if not bad.any():
+        return np.ones(table.num_rows, dtype=bool)
+    rows = np.flatnonzero(gps)  # occultation keys over GPS-RO rows only
+    profile = pd.MultiIndex.from_arrays(
+        [
+            np.asarray(table["Absolute_Obs_Time"])[rows],
+            np.asarray(table["Observation_Type"])[rows],
+        ]
+    )
+    keep = np.ones(table.num_rows, dtype=bool)
+    keep[rows] = ~profile.isin(profile[bad[rows]])
+    return keep
+
+
 class NNJAConventionalLoader:
     """NNJA PrepBUFR + GPS-RO as GSI ``conv-plevel`` rows for CombinedObsLoader.
 
@@ -186,6 +205,7 @@ class NNJAConventionalLoader:
         conv_min_pressure_hpa: float | None = None,
         drop_obs_channel_ids: list[int] | None = None,
         use_conv_level_stats: bool = True,
+        gpsro_max_abs_sigma: float | None = None,
         wind_obs_dropout: float = 0.0,
         surface_pressure_dropout: float = 0.0,
         dropout_scope: str = "row",
@@ -201,6 +221,11 @@ class NNJAConventionalLoader:
         self.drop_wind_report_types = tuple(drop_wind_report_types)
         self.conv_min_pressure_hpa = conv_min_pressure_hpa
         self.use_conv_level_stats = use_conv_level_stats
+        if gpsro_max_abs_sigma is not None and not use_conv_level_stats:
+            raise ValueError(
+                "gpsro_max_abs_sigma needs use_conv_level_stats (a sigma cut)"
+            )
+        self.gpsro_max_abs_sigma = gpsro_max_abs_sigma
         self.drop_obs_channel_ids = (
             list(drop_obs_channel_ids) if drop_obs_channel_ids is not None else []
         )
@@ -320,6 +345,11 @@ class NNJAConventionalLoader:
                 table.schema.field("Observation"),
                 pa.array(normalized, type=pa.float32()),
             )
+            if self.gpsro_max_abs_sigma is not None:
+                keep = gpsro_profiles_within(table, self.gpsro_max_abs_sigma)
+                table, expanded = table.filter(pa.array(keep)), expanded[keep]
+                if table.num_rows == 0:
+                    return table
 
         # Identity in the GSI conv-plevel vocabulary; CombinedObsLoader rebases next.
         global_channel = (sensors.SENSOR_OFFSET["conv-plevel"] + expanded).astype(

@@ -382,3 +382,58 @@ def test_platform_channel_rules_are_training_only(tmp_path, monkeypatch):
 
     assert len(train_loader.satellite._platform_channel_dropout["amsua"]) == 2
     assert eval_loader.satellite._platform_channel_dropout == {}
+
+
+def test_gpsro_profile_with_one_bad_level_is_dropped_whole():
+    gps, other = (
+        sensors.PLATFORM_NAME_TO_ID["gps"],
+        sensors.PLATFORM_NAME_TO_ID["gps"] + 1,
+    )
+    t0, t1 = (
+        np.datetime64("2016-10-31T13:33", "ns"),
+        np.datetime64("2016-10-31T11:19", "ns"),
+    )
+    table = pa.table(
+        {
+            # profile (t0, SAID 4): one level at 150 sigma; (t1, SAID 4) clean;
+            # (t0, SAID 3) clean, same time as the bad one; a non-GPS row at 80 sigma
+            "Absolute_Obs_Time": [t0, t0, t0, t1, t1, t0, t0],
+            "Observation_Type": np.array([4, 4, 4, 4, 4, 3, 120], dtype=np.uint16),
+            "Platform_ID": np.array([gps] * 6 + [other], dtype=np.uint16),
+            "Observation": np.array(
+                [0.5, 150.0, -1.0, 2.0, 3.0, 0.1, 80.0], np.float32
+            ),
+        }
+    )
+    keep = combined.gpsro_profiles_within(table, 20.0)
+    assert keep.tolist() == [False, False, False, True, True, True, True]
+    assert combined.gpsro_profiles_within(table, 200.0).all()
+
+
+def test_gpsro_max_abs_sigma_reaches_the_conventional_loader():
+    from healda.datasets.da.tasks import _get_conv_loader
+    from healda.observations.system import ObsPipeline
+
+    obs = ObsConfig(
+        use_nnja_sat=True,
+        use_nnja_conv=True,
+        conv_level_channels=True,
+        nnja_gpsro_max_abs_sigma=20.0,
+    )
+    assert (
+        _get_conv_loader(obs, ObsPipeline(obs, training=False)).gpsro_max_abs_sigma
+        == 20.0
+    )
+    with pytest.raises(
+        ValueError, match="nnja_gpsro_max_abs_sigma must be None or positive"
+    ):
+        ObsConfig(
+            use_nnja_sat=True,
+            use_nnja_conv=True,
+            conv_level_channels=True,
+            nnja_gpsro_max_abs_sigma=0.0,
+        )
+    with pytest.raises(
+        ValueError, match="nnja_gpsro_max_abs_sigma requires use_nnja_conv"
+    ):
+        ObsConfig(nnja_gpsro_max_abs_sigma=20.0)

@@ -316,6 +316,7 @@ def _get_conv_loader(
             conv_min_pressure_hpa=filters.non_gps_min_pressure_hpa,
             use_conv_level_stats=obs_config.use_conv_level_stats
             or obs_config.conv_level_channels,
+            gpsro_max_abs_sigma=obs_config.nnja_gpsro_max_abs_sigma,
             wind_obs_dropout=pipeline.random_drop.wind,
             surface_pressure_dropout=pipeline.random_drop.surface_pressure,
             dropout_scope=pipeline.random_drop.scope,
