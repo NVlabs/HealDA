@@ -16,7 +16,9 @@ it therefore reads the final archive wherever it exists.
 A year file may be allocated longer than the data written into it, so that it can be
 extended in place. An optional ``metadata/valid_steps.json`` sidecar, ``{"YYYY": n}``,
 then says that the year file reaches only its first ``n`` steps; the allocated steps after
-them are not read. A year without an entry reaches its full length.
+them are not read. A year without an entry reaches its full length. A year file covering only
+part of its year carries a ``valid_time_range`` attribute, ``[first, last]`` ISO times; the
+dataset keeps to it.
 """
 
 import concurrent.futures
@@ -61,6 +63,7 @@ class _Pack:
         # whichever dataloader worker process asks for them.
         self._files: dict[int, h5py.File] = {}
         self._nsteps: dict[int, int] = {}
+        self.time_ranges: dict[int, tuple[pd.Timestamp, pd.Timestamp]] = {}
 
     def fields(self, year: int):
         if year not in self._files:
@@ -73,6 +76,9 @@ class _Pack:
             path = os.path.join(self.root, f"{year}.h5")
             with h5py.File(path, "r") as handle:
                 allocated = int(handle[self.h5_path].shape[0])
+                if "valid_time_range" in handle.attrs:
+                    first, last = handle.attrs["valid_time_range"]
+                    self.time_ranges[year] = (pd.Timestamp(first), pd.Timestamp(last))
             self._nsteps[year] = min(allocated, self.valid_steps.get(year, allocated))
         return self._nsteps[year]
 
@@ -145,6 +151,8 @@ class Era5HourlyH5:
             )
             for year in self.years
         }
+        # Year files that cover only part of their year, as (first, last) times.
+        self.time_ranges = [r for pack in packs for r in pack.time_ranges.values()]
 
     def _segment_starts(self, year: int, steps: np.ndarray) -> np.ndarray:
         """Per step, the first step of the run sharing its pack choice in ``year``."""

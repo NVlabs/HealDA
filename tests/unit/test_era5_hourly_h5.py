@@ -67,3 +67,19 @@ def test_a_step_past_every_valid_marker_is_an_error_not_nan(tmp_path):
     assert reader.steps_by_year[2025] == 4
     with pytest.raises(ValueError, match="no pack holds"):
         reader.read(pd.DatetimeIndex(["2025-01-02T06"]))
+
+
+def test_a_partial_year_file_keeps_the_dataset_to_its_time_range(tmp_path):
+    from healda.datasets.da.hourly_latlon_dataset import _pack_times
+
+    write_pack(tmp_path, ["t2m"], np.zeros((8, 1, 2, 3), dtype=np.float32))
+    with h5py.File(tmp_path / "2025.h5", "r+") as f:
+        f.attrs["valid_time_range"] = ["2025-01-01T12:00", "2025-01-02T06:00"]
+
+    reader = Era5HourlyH5(str(tmp_path), ["t2m"])
+    times = _pack_times(reader.steps_by_year, reader.step)
+    first, last = reader.time_ranges[0]
+    kept = times[(times >= first) & (times <= last)]
+    assert list(kept) == list(
+        pd.date_range("2025-01-01T12", "2025-01-02T06", freq="6h")
+    )

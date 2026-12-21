@@ -274,6 +274,10 @@ class HourlyLatlonDataset(torch.utils.data.Dataset):
         roots = list(roots) if roots is not None else hourly_pack_roots(pack_names)
         self._reader = Era5HourlyH5(roots, pack_names)
         times = _pack_times(self._reader.steps_by_year, self._reader.step)
+        for first, last in self._reader.time_ranges:  # partial-year files
+            times = times[
+                (times.year != first.year) | ((times >= first) & (times <= last))
+            ]
         if synoptic_only:
             times = _synoptic(times)
         times = times[YearHoldoutSplit().mask(times, split)]
