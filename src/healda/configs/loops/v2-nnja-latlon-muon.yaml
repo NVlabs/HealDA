@@ -12,6 +12,7 @@ loop:
   recipe: muon
   recipe_args:
     lr_schedule: wsd
+    obs_qo_orthogonal: false
   flat_imgs: 1006840
   decay_imgs: 152000
   stop_nimg: 1168840

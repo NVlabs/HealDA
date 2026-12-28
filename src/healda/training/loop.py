@@ -735,7 +735,10 @@ class TrainingLoopBase(abc.ABC):
         recipe = getattr(self, "recipe", None)
         if recipe is None:
             return
-        before = (saved.get("recipe") or "adamw", saved.get("recipe_args") or {})
+        args = dict(saved.get("recipe_args") or {})
+        if recipe == "muon" and "obs_qo_orthogonal" in self.recipe_args:
+            args.setdefault("obs_qo_orthogonal", False)
+        before = (saved.get("recipe") or "adamw", args)
         now = (recipe, self.recipe_args)
         if before != now:
             raise ValueError(

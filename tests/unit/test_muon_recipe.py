@@ -127,15 +127,18 @@ def test_observation_init_changes_only_query_and_output_weights():
         muon.init_network(net, args)
         return net.state_dict()
 
-    old = initialized({"obs_qo_orthogonal": False})
+    torch.manual_seed(71)
+    original = Net().state_dict()
+    preset = initialized(LOOP.recipe_args)
     for key, weight in initialized({}).items():
         if key.endswith(("obs_attn.q_proj.weight", "obs_attn.out_proj.weight")):
-            assert not torch.equal(weight, old[key])
+            assert torch.equal(preset[key], original[key]), key
+            assert not torch.equal(weight, preset[key])
             rows, cols = weight.shape
             gram = weight.T @ weight if rows > cols else weight @ weight.T
             torch.testing.assert_close(gram, torch.eye(min(rows, cols)) * (rows / cols))
         else:
-            assert torch.equal(weight, old[key]), key
+            assert torch.equal(weight, preset[key]), key
 
 
 def test_wsd_schedule():

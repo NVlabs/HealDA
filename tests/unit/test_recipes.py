@@ -35,6 +35,8 @@ def test_resume_needs_the_checkpoints_recipe():
         LOOPS["v2-nnja-latlon-muon"]._check_same_recipe(old, "ckpt")
     muon = LOOPS["v2-nnja-latlon-muon"]
     muon._check_same_recipe({"recipe": "muon", "recipe_args": muon.recipe_args}, "c")
+    old_muon = {"recipe": "muon", "recipe_args": {"lr_schedule": "wsd"}}
+    muon._check_same_recipe(old_muon, "ckpt")
 
 
 def loop(**overrides):
