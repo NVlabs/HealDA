@@ -215,6 +215,7 @@ class TrainingLoop(loop.TrainingLoopBase):
     dataloader_num_workers: int = 3
     dataloader_prefetch_factor: int = 8
     prefetch_to_gpu: bool = True
+    legacy_rank_shuffle: bool = True  # Set False to share one shuffle across replicas.
 
     # parallelism settings
     time_parallel: int = 1
@@ -996,6 +997,7 @@ class TrainingLoop(loop.TrainingLoopBase):
                 rank=self.data_rank,
                 shuffle=True,
                 seed=self.seed,
+                legacy_rank_shuffle=self.legacy_rank_shuffle,
             )
             sampler.set_epoch(0)
 

@@ -263,7 +263,10 @@ class ChunkedDistributedSampler(torch.utils.data.Sampler):
 
 
 class RestartableDistributedSampler(torch.utils.data.Sampler):
-    """A stateful distributed sampler that automatically loops over the dataset."""
+    """With legacy_rank_shuffle=True, each rank shuffles independently before
+    slicing, so indices can repeat within an epoch. With legacy_rank_shuffle=False,
+    ranks take disjoint slices of the same permutation, avoiding repeats.
+    """
 
     def __init__(
         self,
@@ -272,12 +275,14 @@ class RestartableDistributedSampler(torch.utils.data.Sampler):
         num_replicas=1,
         shuffle=True,
         seed=42,
+        legacy_rank_shuffle: bool = True,
     ):
         super().__init__()
         self.iteration = 0
         self.epoch = 0
         self.len = len(dataset)
         self.seed = seed
+        self.legacy_rank_shuffle = legacy_rank_shuffle
         self.permutation = None
         self.rank = rank
         self.num_replicas = num_replicas
@@ -288,7 +293,10 @@ class RestartableDistributedSampler(torch.utils.data.Sampler):
     def set_epoch(self, epoch):
         self.epoch = epoch
         self.iteration = 0
-        rng = torch.Generator().manual_seed(self.seed + self.epoch + self.rank)
+        seed = self.seed + epoch
+        if self.legacy_rank_shuffle:
+            seed += self.rank
+        rng = torch.Generator().manual_seed(seed)
         permutation = torch.randperm(self.len, generator=rng)
 
         rem = self.len % self.num_replicas
@@ -296,8 +304,8 @@ class RestartableDistributedSampler(torch.utils.data.Sampler):
             permutation = permutation[:-rem]
         self.permutation = permutation[self.rank :: self.num_replicas]
 
-    def restart(self, epoch, iteration, seed=None):
-        self.seed = seed or self.seed
+    def restart(self, epoch, iteration):
+        """Resume at the number of samples already consumed by this rank."""
         self.set_epoch(epoch)
         self.iteration = iteration
 

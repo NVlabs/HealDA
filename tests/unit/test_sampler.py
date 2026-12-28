@@ -1,6 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import itertools
+
+import pytest
+from torch.utils.data import DistributedSampler
+
 from healda.datasets import samplers
 
 
@@ -146,20 +150,35 @@ def test_shuffle_epoch_changes_chunks():
     ), "First 10 indices should correspond to different chunks across epochs"
 
 
-def test_restartable_distributed_sampler_iteration():
-    """Test RestartableDistributedSampler iteration and epoch transitions."""
-    dataset = list(range(100))
+@pytest.mark.parametrize("replicas", [3, 4])
+def test_restartable_sampler_partitions_one_shuffle(replicas):
+    dataset = range(99)
+    for rank in range(replicas):
+        options = dict(num_replicas=replicas, rank=rank, seed=17)
+        reference = DistributedSampler(dataset, drop_last=True, **options)
+        sampler = samplers.RestartableDistributedSampler(
+            dataset, legacy_rank_shuffle=False, **options
+        )
+        sampler.set_epoch(0)
+        assert len(sampler) == len(reference)
+        for epoch in (0, 1):
+            reference.set_epoch(epoch)
+            assert list(sampler) == list(reference)
+            assert sampler.epoch == epoch + 1
+
+        sampler.restart(epoch=1, iteration=5)
+        assert list(sampler) == list(reference)[5:]
+
+
+def test_default_shuffle_preserves_legacy_rank_order():
+    dataset = range(99)
     sampler = samplers.RestartableDistributedSampler(
-        dataset, rank=0, num_replicas=2, seed=42
+        dataset, num_replicas=3, rank=2, seed=0
     )
-    sampler.set_epoch(0)
-
-    # Test distributed splitting - rank 0 should get 50 items
-    assert len(sampler) == 50
-
-    # Iterate through one epoch
-    indices_epoch0 = list(sampler)
-    assert len(set(indices_epoch0)) == 50  # All unique
-
-    # After exhaustion, should auto-transition to next epoch
-    assert sampler.epoch == 1
+    reference = DistributedSampler(
+        dataset, num_replicas=3, rank=2, seed=2, drop_last=True
+    )
+    sampler.restart(epoch=3, iteration=5)
+    for epoch, offset in [(3, 5), (4, 0)]:
+        reference.set_epoch(epoch)
+        assert list(sampler) == list(reference)[offset:]
