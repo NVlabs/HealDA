@@ -4,6 +4,7 @@
 Async data loader that processes batches in a background thread with a separate CUDA stream.
 """
 
+import logging
 import queue
 import threading
 import torch
@@ -44,7 +45,6 @@ class _PrefetchIterator:
         self.cuda_stream = cuda_stream or torch.cuda.Stream()
 
         # Threading components
-        self.queue = queue.Queue(maxsize=queue_size)
         self.thread = None
         self.stop_event = threading.Event()
 
@@ -78,9 +78,12 @@ class _PrefetchIterator:
     def _start(self):
         """Start the background processing thread."""
         if self._started:
+            if self.stop_event.is_set():
+                raise RuntimeError("Cannot restart prefetch after a timed-out close")
             return
 
         self.dataloader_iter = iter(self.dataloader)
+        self.queue = queue.Queue(maxsize=self.queue_size)
         self.stop_event.clear()
         self.thread = threading.Thread(target=self._worker, daemon=True)
         self.thread.start()
@@ -89,14 +92,26 @@ class _PrefetchIterator:
     def __len__(self):
         return len(self.dataloader)
 
-    def _stop(self):
-        """Stop the background processing thread."""
+    def close(self):
+        """Release the producer when consumption ends mid-epoch."""
         if not self._started:
             return
 
         self.stop_event.set()
-        if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=1.0)
+        # The single producer can be blocked in one last put on a full queue.
+        try:
+            self.queue.get_nowait()
+        except queue.Empty:
+            pass
+        self.thread.join(timeout=30)
+        if self.thread.is_alive():
+            logging.getLogger(__name__).warning(
+                "Prefetch thread %s still holds its loader and queue after 30 seconds",
+                self.thread.name,
+            )
+            return
+        self.dataloader_iter = None
+        self.queue = None
         self._started = False
 
     def __iter__(self):
@@ -122,6 +137,8 @@ class _PrefetchIterator:
         """Get next processed batch."""
         if not self._started:
             raise RuntimeError("Iterator not started. Call __iter__ first.")
+        if self.stop_event.is_set():
+            raise RuntimeError("Cannot consume batches after a timed-out close")
 
         # Get processed batch from queue
         try:
@@ -130,11 +147,12 @@ class _PrefetchIterator:
             raise RuntimeError("Timeout waiting for processed batch")
 
         if error is not None:
+            self.close()
             raise error
 
         # Check for end of data
         if batch is _Done:
-            self._stop()
+            self.close()
             raise StopIteration
 
         torch.cuda.current_stream().wait_event(ready)
@@ -145,10 +163,6 @@ class _PrefetchIterator:
         self._record_stream(batch, torch.cuda.current_stream())
 
         return batch
-
-    def __del__(self):
-        """Cleanup on deletion."""
-        self._stop()
 
 
 def prefetch_map(

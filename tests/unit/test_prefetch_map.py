@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import threading
+
 import pytest
 import torch
 
@@ -23,16 +25,34 @@ def test_prefetch_map_basic_functionality():
 
 def test_prefetch_map_error_handling():
     """Test error handling when transform raises an exception."""
-    data = list(range(4))  # [0, 1, 2, 3]
+    data = ["bad"]
+    loader = prefetch_map(data, int)
+    with pytest.raises(ValueError, match="invalid literal"):
+        list(loader)
+    assert loader.dataloader_iter is None
+    data[0] = "1"
+    assert list(loader) == [1]
 
-    def failing_transform(x):
-        raise ValueError("Test error")
 
-    async_loader = prefetch_map(data, failing_transform)
+def test_close_prefetch_with_full_queue():
+    ahead = threading.Event()
 
-    # Should raise the exception from the background thread
-    with pytest.raises(ValueError, match="Test error"):
-        list(async_loader)
+    def transform(value):
+        if value == 2:
+            ahead.set()
+        return value
+
+    loader = prefetch_map(range(4), transform, queue_size=1)
+    assert next(iter(loader)) == 0
+    assert ahead.wait(timeout=5)
+    # The second batch fills the queue while the producer tries to publish the third.
+    closer = threading.Thread(target=loader.close, daemon=True)
+    closer.start()
+    closer.join(timeout=5)
+    assert not closer.is_alive()
+    assert not loader.thread.is_alive()
+    loader.close()
+    assert list(loader) == list(range(4))
 
 
 def test_prefetch_map_uses_stream_dependency_without_host_sync():
@@ -45,6 +65,6 @@ def test_prefetch_map_uses_stream_dependency_without_host_sync():
         consumed = output + 1
     finally:
         torch.cuda.set_sync_debug_mode("default")
-        loader._stop()
+        loader.close()
 
     torch.testing.assert_close(consumed.cpu(), torch.full((4,), 4.0))

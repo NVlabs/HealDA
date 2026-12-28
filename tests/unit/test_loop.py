@@ -1,8 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-from healda.training import loop
+import multiprocessing as mp
+
+import pytest
 import torch
+
 from healda.datasets.base import BatchInfo, TimeUnit
+from healda.datasets.prefetch_map import prefetch_map
+from healda.training import loop
 
 
 class MockLoop(loop.TrainingLoopBase):
@@ -60,6 +65,70 @@ class StepLoop(MockLoop):
 
     def flush_training_stats(self):
         pass
+
+
+@pytest.mark.parametrize("single_batch", [False, True])
+def test_training_closes_prefetch_loaders(tmp_path, monkeypatch, single_batch):
+    monkeypatch.setattr(loop.signals, "install", lambda: None)
+    trainer = StepLoop(
+        str(tmp_path), batch_gpu=1, stop_nimg=0, test_with_single_batch=single_batch
+    )
+    loaders = [prefetch_map(range(10), int, queue_size=1) for _ in range(2)]
+    dataset, _, _ = trainer.get_data_loaders(1)
+    trainer.get_data_loaders = lambda batch_gpu: (dataset, *loaders)
+    trainer.setup()
+    assert next(iter(trainer.train_loader)) == next(iter(trainer.valid_loader)) == 0
+    trainer.train()
+    assert trainer.train_loader is trainer.valid_loader is None
+    assert all(not loader.thread.is_alive() for loader in loaders)
+
+
+def _stop_with_persistent_worker(run_dir):
+    trainer = StepLoop(run_dir, batch_gpu=1, stop_nimg=0)
+    trainer.setup()
+    trainer.train_loader = prefetch_map(
+        torch.utils.data.DataLoader(
+            range(10),
+            num_workers=1,
+            persistent_workers=True,
+            multiprocessing_context="spawn",
+            worker_init_fn=loop.signals.ignore_in_worker,
+        ),
+        int,
+        queue_size=1,
+    )
+    assert next(iter(trainer.train_loader)) == 0
+    assert mp.active_children()
+    trainer.train()
+    assert not mp.active_children()
+
+
+def test_training_exits_with_persistent_worker(tmp_path):
+    # The original hang occurred during interpreter shutdown, after train() returned.
+    process = mp.get_context("spawn").Process(
+        target=_stop_with_persistent_worker, args=(str(tmp_path),)
+    )
+    process.start()
+    process.join(timeout=60)
+    if process.is_alive():
+        process.kill()
+        process.join()
+        pytest.fail("Training process hung during shutdown")
+    assert process.exitcode == 0
+
+
+def test_coordinated_stop_saves_without_joining_loaders(tmp_path, monkeypatch):
+    trainer = StepLoop(str(tmp_path), batch_gpu=1, batch_size=1, steps_per_tick=1)
+    trainer.setup()
+    monkeypatch.setattr(loop.signals, "install", lambda: None)
+    monkeypatch.setattr(loop, "STOP_CHECK_STEPS", 1)
+    monkeypatch.setattr(loop.dist, "should_stop", lambda: True)
+    monkeypatch.setattr(trainer, "_close_loaders", lambda: pytest.fail("loader join"))
+    monkeypatch.setattr(loop.os, "_exit", loop.sys.exit)
+    with pytest.raises(SystemExit) as exit_info:
+        trainer.train()
+    assert exit_info.value.code == 0
+    assert (tmp_path / "training-state-000000001.checkpoint").exists()
 
 
 def test_loop_stops_at_stop_nimg(tmp_path):

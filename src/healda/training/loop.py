@@ -13,6 +13,7 @@ import itertools
 import shutil
 import warnings
 import glob
+from contextlib import closing
 from functools import partial
 
 from typing import Iterable, Union
@@ -246,8 +247,20 @@ class TrainingLoopBase(abc.ABC):
             self.batch_gpu
         )
         if self.test_with_single_batch:
-            self.train_loader = itertools.repeat(next(iter(self.train_loader)))
-            self.valid_loader = [next(iter(self.valid_loader))]
+            try:
+                train = next(iter(self.train_loader))
+                valid = next(iter(self.valid_loader))
+            finally:
+                self._close_loaders()
+            self.train_loader = itertools.repeat(train)
+            self.valid_loader = [valid]
+
+    def _close_loaders(self):
+        for name in ("train_loader", "valid_loader"):
+            loader = getattr(self, name, None)
+            if hasattr(loader, "close"):
+                loader.close()
+            setattr(self, name, None)
 
     def _setup_networks(self):
         self.ddp = self.net = self.get_network()
@@ -853,19 +866,16 @@ class TrainingLoopBase(abc.ABC):
 
     def train(self):
         signals.install()
+        checkpointed_on_signal = False
         try:
-            self._train()
+            with closing(self.logger):
+                checkpointed_on_signal = self._train()
         finally:
-            self.logger.close()
-            # Shut the dataloader workers down through their queues now. They ignore
-            # SIGTERM, so multiprocessing's exit-time terminate() and join() would hang.
-            for loader in ("train_loader", "valid_loader"):
-                if hasattr(self, loader):
-                    delattr(self, loader)
-            gc.collect()
-        if signals.received():
-            # The stop is saved on every rank; skip interpreter exit handlers, where the
-            # torch.compile worker pool shutdown blocks until the job is killed.
+            if not checkpointed_on_signal:
+                self._close_loaders()
+                gc.collect()
+        if checkpointed_on_signal:
+            # After the coordinated save, skip stalled reads and compiler exit handlers.
             sys.stdout.flush()
             sys.stderr.flush()
             os._exit(0)
@@ -896,12 +906,13 @@ class TrainingLoopBase(abc.ABC):
     def data_world_size(self) -> int:
         return dist.get_world_size()
 
-    def _train(self):
+    def _train(self) -> bool:
+        """Return True only after a coordinated SIGTERM checkpoint."""
         if self.stop_nimg is not None and self.cur_nimg >= self.stop_nimg:
             dist.print0(
                 f"cur_nimg={self.cur_nimg} is at stop_nimg={self.stop_nimg}; exiting."
             )
-            return
+            return False
         dist.print0("Loss function", self.loss_fn)
         start_time = time.time()
         # Ranks sharding same sample (time parallel ranks) should have same random state.
@@ -946,7 +957,7 @@ class TrainingLoopBase(abc.ABC):
                     self.iteration = steps
                 if steps % STOP_CHECK_STEPS == 0 and dist.should_stop():
                     self._stop_early()
-                    return
+                    return True
                 if stopped:
                     break
             tick_end_time = time.time()
@@ -987,9 +998,10 @@ class TrainingLoopBase(abc.ABC):
             if stopped:
                 dist.print0(f"Reached stop_nimg={self.stop_nimg}; saving and exiting.")
                 self.save_training_state(self.cur_nimg)
-                return
+                return False
 
         # Done.
         if self.save_final_state:
             self.save_training_state(self.cur_nimg)
         dist.print0("Exiting...")
+        return False
