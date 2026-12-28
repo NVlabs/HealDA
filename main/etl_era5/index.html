@@ -795,8 +795,9 @@ Run every step from the repository root with <code>python -m scripts.etl.era5.&l
 <li>the 73-channel pack <code>c73</code> (8 surface fields, and u, v, z, t and q on 13 pressure
   levels), <code>ERA5_HOURLY_73CH/&lt;year&gt;.h5</code> (or <code>ERA5_HOURLY_ROOT</code>);</li>
 <li>one directory per variable, <code>ERA5_HOURLY_EXT_ROOT/&lt;variable&gt;/&lt;year&gt;.h5</code>: <code>w</code> with its
-  13 levels, and the single-channel <code>sst</code>, <code>sic</code>, <code>d2m</code>, <code>skt</code>, <code>sp</code>, <code>tcc</code>, <code>lcc</code>,
-  <code>mcc</code>, <code>hcc</code>, <code>stl1</code>, <code>stl2</code>, <code>swvl1</code>, <code>swvl2</code>, <code>sd</code>, <code>tcw</code>, <code>t10</code>, <code>u10</code>, <code>v10</code>, <code>z10</code>.</li>
+  13 levels, and the single-channel <code>sst</code>, <code>sic</code>, <code>d2m</code>, <code>skt</code>, <code>tcc</code>, <code>lcc</code>,
+  <code>mcc</code>, <code>hcc</code>, <code>stl1</code>, <code>stl2</code>, <code>swvl1</code>, <code>swvl2</code>, <code>sd</code>, <code>tcw</code>, <code>t10</code>, <code>u10</code>, <code>v10</code>, <code>z10</code>
+  (<code>sp</code> is read from <code>c73</code>; an <code>sp</code> directory from older builds is ignored).</li>
 </ul>
 <p>Both settings take a <code>:</code>-separated list of roots, so a layout's years can sit in more
 than one directory. Each output directory also holds <code>metadata/data.json</code> and a <code>state/</code>
@@ -804,7 +805,7 @@ directory with the task journals.</p>
 <p>Build <code>c73</code> and <code>w</code> directly into their directories (<code>--channels c73</code>, <code>--channels w</code>).
 Build the single-channel variables as one pack and split it into one directory each
 (see Thin and split):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>--channels<span class="w"> </span>sst,sic,d2m,skt,sp,tcc,lcc,mcc,hcc,stl1,stl2,swvl1,swvl2,sd,tcw,t10,u10,v10,z10
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>--channels<span class="w"> </span>sst,sic,d2m,skt,tcc,lcc,mcc,hcc,stl1,stl2,swvl1,swvl2,sd,tcw,t10,u10,v10,z10
 </code></pre></div>
 <p><code>--channels</code> takes a preset, a comma separated list, or <code>@file</code> with one name per line.
 The presets are in <code>channels.py</code>.</p>
