@@ -20,6 +20,7 @@ All notable changes are documented in this file. The format is based on
 
 ### Fixed
 
+- Fixed sampler position tracking when using gradient accumulation.
 - Set `legacy_rank_shuffle: false` under `loop` to give replicas disjoint slices of one epoch shuffle.
   Existing configurations retain the previous per-rank order.
 - Compiled Triton and CuTe pixel attention reuse one backbone graph across empty, single-token and larger observation batches.

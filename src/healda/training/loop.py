@@ -546,8 +546,6 @@ class TrainingLoopBase(abc.ABC):
                 healda.utils.profiling.cpu_timing_range("step.optimizer", group="step"),
             ):
                 self._step_optimizer()
-            # increment the number of images processed within the current epoch
-            self.samples_processed_this_epoch_per_rank += self.batch_gpu or 1
 
         self._flush_step_metrics()
 
@@ -891,6 +889,7 @@ class TrainingLoopBase(abc.ABC):
     def _batch_iterator(self):
         while True:
             for batch in self.train_loader:
+                self.samples_processed_this_epoch_per_rank += self.batch_gpu
                 yield batch
 
             self.epoch_idx += 1

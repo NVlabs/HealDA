@@ -7,6 +7,7 @@ import torch
 
 from healda.datasets.base import BatchInfo, TimeUnit
 from healda.datasets.prefetch_map import prefetch_map
+from healda.datasets.samplers import RestartableDistributedSampler
 from healda.training import loop
 
 
@@ -44,6 +45,35 @@ def test_loop_save_load(tmp_path):
     loop = MockLoop.loads((rundir / "loop.json").read_text())
     loop.setup()
     loop.resume_from_rundir(rundir)
+
+
+@pytest.mark.parametrize("steps", [1, 2])
+def test_resume_after_gradient_accumulation(tmp_path, steps):
+    # The second six-sample step spans two eight-sample epochs.
+    data = [{"x": torch.full((10,), float(i))} for i in range(8)]
+
+    def batches(run):
+        sampler = RestartableDistributedSampler(data)
+        sampler.restart(run.epoch_idx, run.samples_processed_this_epoch_per_rank)
+        run.train_loader = torch.utils.data.DataLoader(
+            data, batch_size=run.batch_gpu, sampler=sampler, drop_last=True
+        )
+        return run._batch_iterator()
+
+    run = MockLoop(str(tmp_path), batch_size=6, batch_gpu=2)
+    run.setup()
+    run.train_step = lambda x: run.net(x).sum()
+    stream = batches(run)
+    for _ in range(steps):
+        run.backward_batch(stream)
+        run.cur_nimg += run.batch_size
+        run.step_optimizer(run.cur_nimg)
+    run.save_training_state(run.cur_nimg)
+
+    resumed = MockLoop.loads(run.dumps())
+    resumed.setup()
+    resumed.resume_from_rundir()
+    assert torch.equal(next(batches(resumed))["x"], next(stream)["x"])
 
 
 class StepLoop(MockLoop):
