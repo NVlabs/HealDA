@@ -10,6 +10,7 @@ aliases: []
 extends: v2-nnja-latlon-dense
 loop:
   recipe: muon
+  legacy_cpu_init: true
   recipe_args:
     lr_schedule: wsd
     obs_qo_orthogonal: false

@@ -7,6 +7,7 @@ import time
 import torch
 import torch.utils.tensorboard
 import torchmetrics
+from tensorboard.compat.proto.summary_pb2 import Summary
 
 from healda.utils import distributed as dist
 from healda import training_stats
@@ -131,7 +132,7 @@ class Logger:
         self._multi_metrics = {}
         self._metrics_to_print = set()
         self.writer = (
-            torch.utils.tensorboard.SummaryWriter(run_dir)
+            torch.utils.tensorboard.SummaryWriter(run_dir, max_queue=4096)
             if dist.get_rank() == 0
             else None
         )
@@ -183,6 +184,14 @@ class Logger:
     def flush_step_metrics(self, cur_nimg):
         self._step_buffer.end_step(cur_nimg)
 
+    def _write_scalars(self, step, items):
+        """TensorBoard's local fallback opens the event file once per summary."""
+        summary = Summary()
+        for tag, value in items:
+            summary.value.add(tag=tag, simple_value=value)
+        if summary.value:
+            self.writer.file_writer.add_summary(summary, step)
+
     def publish_step_metrics(self):
         """Reduce and write every buffered step and key."""
         drained = self._step_buffer.drain()
@@ -191,10 +200,8 @@ class Logger:
         keys, stacked, steps = drained
         if self.writer is None:
             return
-        values = stacked.cpu().tolist()
-        for key, row in zip(keys, values, strict=True):
-            for step, value in zip(steps, row, strict=True):
-                self.writer.add_scalar(key, value, global_step=step)
+        for step, values in zip(steps, stacked.T.cpu().tolist(), strict=True):
+            self._write_scalars(step, zip(keys, values, strict=True))
 
     def close(self):
         if self._closed:
@@ -225,9 +232,12 @@ class Logger:
             except KeyError:
                 nimg = cur_nimg
 
-            for k, v in info.items():
-                for moment in v:
-                    self.writer.add_scalar(f"{k}/{moment}", v[moment], global_step=nimg)
+            scalars = (
+                (f"{key}/{moment}", value)
+                for key, stats in info.items()
+                for moment, value in stats.items()
+            )
+            self._write_scalars(nimg, scalars)
 
             stats_path = os.path.join(self.run_dir, "stats.jsonl")
             with open(stats_path, "at") as f:

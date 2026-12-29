@@ -96,27 +96,34 @@ class TestLogger:
             metric.compute()
         assert not caught
 
-    def test_flush_step_metrics_defers_the_write_to_publish(self, tmp_path):
-        logger = Logger(str(tmp_path))
-        written = []
-        logger.writer.add_scalar = lambda k, v, global_step: written.append(
-            (k, v, global_step)
+    def test_tensorboard_batches_scalars_per_step_and_tick(self, tmp_path):
+        from tensorboard.backend.event_processing.event_file_loader import (
+            LegacyEventFileLoader,
         )
 
-        for i, value in enumerate([0.01, 0.03]):
-            logger.log_metric(
-                "lr", torch.tensor(value), should_print=False, frequency="step"
-            )
-            logger.flush_step_metrics(cur_nimg=1000 + i)
-        # Nothing has crossed to the host yet: a step costs no D2H.
-        assert written == []
+        logger = Logger(str(tmp_path))
+        for step in (1, 2):
+            logger.log_metric("loss", torch.tensor(float(step)), frequency="step")
+            logger.log_metric("grad_norm", torch.tensor(0.5), frequency="step")
+            logger.flush_step_metrics(cur_nimg=step)
         assert logger._step_buffer.n_pending == 2
-
-        logger.publish_step_metrics()
+        with patch.object(
+            metrics_module.training_stats, "default_collector"
+        ) as collector:
+            collector.as_dict.return_value = {"val": {"mean": 3.0, "std": 0.25}}
+            logger.flush_training_stats(cur_nimg=2)
         logger.close()
         assert logger._step_buffer.n_pending == 0
-        assert [(k, s) for k, _, s in written] == [("lr", 1000), ("lr", 1001)]
-        assert [round(v, 4) for _, v, _ in written] == [0.01, 0.03]
+        events = LegacyEventFileLoader(str(next(tmp_path.glob("events.out.*")))).Load()
+        assert [
+            (e.step, {v.tag: v.simple_value for v in e.summary.value})
+            for e in events
+            if e.summary.value
+        ] == [
+            (1, {"loss": 1.0, "grad_norm": 0.5}),
+            (2, {"loss": 2.0, "grad_norm": 0.5}),
+            (2, {"val/mean": 3.0, "val/std": 0.25}),
+        ]
 
     def test_step_metrics_match_mean_metric(self, tmp_path):
         """The device-resident buffer must reproduce MeanMetric's semantics."""

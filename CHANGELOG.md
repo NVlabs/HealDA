@@ -12,6 +12,8 @@ All notable changes are documented in this file. The format is based on
 
 ### Changed
 
+- Muon initializes weights on the training device by default to reduce startup time.
+- TensorBoard groups buffered scalars by step and tick, preserving tags, steps and values.
 - README and citation point to the HealDA v2 paper.
 
 ### Deprecated

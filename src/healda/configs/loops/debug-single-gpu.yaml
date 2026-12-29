@@ -6,6 +6,7 @@
 aliases: []
 extends: v2-nnja-latlon-muon
 loop:
+  legacy_cpu_init: false
   batch_size: 1
   total_ticks: 1
   print_steps: 1

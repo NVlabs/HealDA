@@ -282,6 +282,7 @@ class TrainingLoop(loop.TrainingLoopBase):
     opt: str = "adamw"
     recipe: str = "adamw"
     recipe_args: dict[str, Any] = dataclasses.field(default_factory=dict)
+    legacy_cpu_init: bool = False  # Reproduce the original seeded Muon weights.
     # AdamW kernel impl: "foreach", else fused.
     adam_impl: str = "auto"
     adam_eps: float = 1e-8
@@ -1486,11 +1487,14 @@ class TrainingLoop(loop.TrainingLoopBase):
     def _setup_networks(self):
         torch.manual_seed(self.seed)
         net = self.get_network()
+        if not self.legacy_cpu_init:
+            net.to(self.device)
         if self.train_setup:
             self.training_recipe().init_network(net, self.recipe_args)
+        if self.legacy_cpu_init:
+            net.to(self.device)
         net.train()
         net.requires_grad_(True)
-        net.to(self.device)
 
         if self.freeze_spatial:
             net.requires_grad_(False)
