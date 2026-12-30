@@ -141,16 +141,17 @@ def test_sharding_dit(method):
 
 @requires_multi_gpu
 @pytest.mark.parametrize(
-    "backend,dtype,xsa",
+    "backend,dtype,xsa,conditioned",
     [
-        ("diffusers", torch.float32, False),
-        ("te", torch.bfloat16, False),
-        ("disk-nest:21", torch.bfloat16, True),
+        ("diffusers", torch.float32, False, False),
+        ("te", torch.bfloat16, False, False),
+        ("disk-nest:21", torch.bfloat16, True, False),
+        ("disk-nest:21", torch.bfloat16, True, True),
     ],
 )
 @pytest.mark.parametrize("is_causal", [False, True])
 def test_time_parallel_temporal_attention_invariance(
-    backend, dtype, xsa, is_causal, monkeypatch
+    backend, dtype, xsa, conditioned, is_causal, monkeypatch
 ):
     """Time-parallel (separable) sharding must reproduce the single-rank forward.
 
@@ -162,7 +163,7 @@ def test_time_parallel_temporal_attention_invariance(
     monkeypatch.setattr(torch.backends.cuda.matmul, "allow_tf32", False)
     monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", False)
 
-    linear_attention = True
+    linear_attention = not conditioned
     if not torch.distributed.is_initialized():
         init()
 
@@ -186,6 +187,8 @@ def test_time_parallel_temporal_attention_invariance(
         time_length=time_length,
         attention_backend=backend,
         xsa=xsa,
+        label_dim=4 if conditioned else 0,
+        spatial_label_dim=3 if conditioned else 0,
         compile_dit=False,
     ).cuda()
     model.eval()
@@ -201,9 +204,11 @@ def test_time_parallel_temporal_attention_invariance(
         torch.linspace(0.3, 0.7, time_length).view(1, time_length).expand(b, -1).cuda()
     )
     noise_labels = torch.zeros(b).cuda()
-    class_labels = torch.empty([b, 0], device=full_input.device)
+    if conditioned:
+        labels = torch.randn(b, time_length, 4).cuda()
+        spatial = torch.randn(b, time_length, 12 * 4**level_model, 3).cuda()
 
-    def run(net, hs, second, day):
+    def run(net, hs, second, day, sl=slice(None)):
         with (
             torch.no_grad(),
             torch.autocast(
@@ -213,7 +218,8 @@ def test_time_parallel_temporal_attention_invariance(
             return net(
                 hs,
                 noise_labels=noise_labels,
-                class_labels=class_labels,
+                class_labels=labels[:, sl] if conditioned else None,
+                spatial_labels=spatial[:, sl] if conditioned else None,
                 second_of_day=second,
                 day_of_year=day,
                 timestamp=torch.zeros([b, hs.shape[2]]).cuda(),
@@ -226,7 +232,7 @@ def test_time_parallel_temporal_attention_invariance(
     # Time-parallel forward on this rank's frame shard, then gather.
     model.set_time_parallel_group(group)
     sl = slice(rank * t_local, (rank + 1) * t_local)
-    out_shard = run(model, full_input[:, :, sl], sod[:, sl], doy[:, sl])
+    out_shard = run(model, full_input[:, :, sl], sod[:, sl], doy[:, sl], sl)
 
     gathered = [torch.empty_like(out_shard) for _ in range(group_size)]
     dist.all_gather(gathered, out_shard.contiguous(), group=group)

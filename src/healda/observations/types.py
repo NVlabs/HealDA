@@ -214,6 +214,7 @@ class Batch(TypedDict):
     second_of_day: torch.Tensor  # (b, t) - seconds of day
     day_of_year: torch.Tensor  # (b, t) - day of year
     labels: torch.Tensor  # (b, num_classes) - one-hot encoded labels
+    spatial_labels: NotRequired[torch.Tensor]  # (B, T_local, X, K) in backbone token order
     timestamp: torch.Tensor  # (b, t) - timestamps as seconds since epoch
     unified_obs: Optional[UnifiedObservation]  # Unified observation data (v2)
     # Optional normalized background state in the same packed channel order as target.

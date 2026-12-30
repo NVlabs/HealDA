@@ -123,99 +123,125 @@ class DropPath(torch.nn.Module):
     def forward(self, x):
         if not self.training:
             return x
+        return x * self.mask(x)
+
+    def mask(self, x):
+        if not self.training:
+            return 1
         keep = 1.0 - self.p
         # broadcast mask over non-batch dims
         shape = (x.shape[0],) + (1,) * (x.ndim - 1)
-        mask = x.new_empty(shape).bernoulli_(keep).div_(keep)
-        return x * mask
+        return x.new_empty(shape).bernoulli_(keep).div_(keep)
 
     def __repr__(self):
         return f"{self.__class__.__name__}(p={self.p.item():.3f})"
 
 
 def _broadcast_modulation(param: torch.Tensor, ndim: int) -> torch.Tensor:
-    """Reshape a per-sample modulation vector for broadcasting over hidden states.
-
-    ``param`` is ``[batch, channels]``; it is reshaped to ``[batch, 1, ..., 1,
-    channels]`` so it broadcasts over a hidden-state tensor with ``ndim`` dims
-    (e.g. 4D ``[b, t, x, c]`` DiT-block tensors or 3D ``[b*t, npix, c]`` flattened
-    pixel-attention tensors).
-    """
-    assert param.ndim == 2
-    shape = (param.shape[0],) + (1,) * (ndim - 2) + (param.shape[1],)
+    """Broadcast per-sample or per-frame modulation over the remaining token axes."""
+    shape = param.shape[:-1] + (1,) * (ndim - param.ndim) + (param.shape[-1],)
     return param.view(shape)
 
 
-class AdaLayerNormZero(nn.Module):
-    r"""Adaptive layer norm zero (adaLN-Zero) modulation.
+class ModulatedLayerNorm(nn.LayerNorm):
+    """Apply a precomputed shift, scale and gate at one residual sublayer.
 
-    Emits ``shift``/``scale``/``gate`` triples from the conditioning embedding and
-    applies the affine-free LayerNorm + shift + scale to the hidden states. One
-    triple is consumed here (for the immediately-following attention); any extra
-    triples are returned for the caller to apply later (e.g. the feed-forward
-    block). The same implementation serves both the 4D DiT-block hidden states and
-    the 3D flattened pixel-attention hidden states: modulation vectors are
-    broadcast to match ``x.ndim``.
+    Args:
+        dim: Hidden width D of each token.
+        eps: Stability constant for LayerNorm.
+        elementwise_affine: Learn a static weight and bias before modulation.
+        spatial_label_dim: Width K of per-token features, or zero to disable
+            the local shift, scale and gate projections.
+    """
 
-    Parameters:
-        embedding_dim: Channel dimension of the hidden states.
-        emb_channels: Channel dimension of the conditioning embedding.
-        n_blocks: Number of ``(shift, scale, gate)`` triples to produce. ``2`` for
-            a DiT block (attention + feed-forward); ``1`` for a single
-            cross-attention (the backbone observation attention).
+    def __init__(self, dim, eps, elementwise_affine, spatial_label_dim):
+        super().__init__(dim, eps, elementwise_affine)
+        if spatial_label_dim:
+            self.spatial_affine = nn.Linear(spatial_label_dim, 2 * dim, bias=False)
+            self.spatial_gate = nn.Linear(spatial_label_dim, dim, bias=False)
+
+    def forward(self, x, shift, scale, spatial_labels=None):
+        """Return LayerNorm(x) * (1 + scale) + shift with optional local corrections.
+
+        Args:
+            x: Hidden states with shape [..., X, D].
+            shift: Per-sample or per-frame offset broadcastable to x.
+            scale: Per-sample or per-frame scale adjustment broadcastable to x.
+            spatial_labels: Optional [..., X, K] features in the same token order as x.
+        """
+        if spatial_labels is None:
+            return super().forward(x) * (1 + scale) + shift
+        return _recompute(self._modulate, x, shift, scale, spatial_labels)
+
+    def _modulate(self, x, shift, scale, z):
+        delta_shift, delta_scale = self.spatial_affine(z).chunk(2, dim=-1)
+        return super().forward(x) * (1 + scale + delta_scale) + (shift + delta_shift)
+
+    def residual(self, x, gate, update, drop_path, z):
+        """Add the gated sublayer update to x, projecting the local gate from z only now."""
+        if z is None:
+            return torch.addcmul(x, drop_path(gate), update)
+        return _recompute(self._residual, x, gate, update, z, drop_path.mask(gate))
+
+    def _residual(self, x, gate, update, z, mask):
+        return torch.addcmul(x, (gate + self.spatial_gate(z)) * mask, update)
+
+
+def _recompute(fn, *args):
+    """Recompute full-width spatial projections only when gradients are enabled."""
+    if not torch.is_grad_enabled():
+        return fn(*args)
+    return torch.utils.checkpoint.checkpoint(
+        fn, *args, use_reentrant=False, preserve_rng_state=False
+    )
+
+
+class AdaLayerNormZero(ModulatedLayerNorm):
+    """Project a shared embedding into modulation parameters before applying LayerNorm.
+
+    Args:
+        embedding_dim: Hidden width D of each token.
+        emb_channels: Width E of the conditioning embedding.
+        n_sublayers: Number of independent (shift, scale, gate) triples packed
+            into one projection: one for attention alone or two for attention and MLP.
+        bias: Include a bias in the shared projection.
+        spatial_label_dim: Width K of local features for this attention site only.
+
+    The training recipe controls zero initialization of the shared projection.
     """
 
     def __init__(
         self,
         embedding_dim: int,
         emb_channels: int,
-        n_blocks: int = 2,
+        n_sublayers: int = 2,
         bias: bool = True,
+        spatial_label_dim: int = 0,
     ):
-        super().__init__()
-        self.n_blocks = n_blocks
-        self.linear = nn.Linear(emb_channels, 3 * n_blocks * embedding_dim, bias=bias)
-        self.norm = nn.LayerNorm(embedding_dim, elementwise_affine=False, eps=1e-6)
+        super().__init__(embedding_dim, 1e-6, False, spatial_label_dim)
+        self.n_sublayers = n_sublayers
+        self.linear = nn.Linear(emb_channels, 3 * n_sublayers * embedding_dim, bias=bias)
 
     def forward(
         self,
         x: torch.Tensor,
         emb: torch.Tensor,
+        spatial_labels=None,
     ) -> Tuple[torch.Tensor, ...]:
-        chunks = self.linear(emb).chunk(3 * self.n_blocks, dim=1)
-        shift, scale, gate = chunks[0], chunks[1], chunks[2]
-        x = self.norm(x) * (
-            1 + _broadcast_modulation(scale, x.ndim)
-        ) + _broadcast_modulation(shift, x.ndim)
-        outputs = [x, _broadcast_modulation(gate, x.ndim)]
-        outputs.extend(_broadcast_modulation(extra, x.ndim) for extra in chunks[3:])
-        return tuple(outputs)
+        """Modulate the attention input and return the remaining shared parameters.
 
+        Args:
+            x: Hidden states [B, T, X, D] or [B*T, X, D] for observation attention.
+            emb: Sample [B, E], frame [B, T, E] or flattened frame [B*T, E] embedding.
+            spatial_labels: Optional features matching x with last dimension K.
 
-class AdaLayerNormTemporalAttn(nn.Module):
-    r"""Ada Layernorm which is only use for the temporal attn
-    Norm layer adaptive layer norm zero (adaLN-Zero).
-
-    Could be fused with AdaLayerNormZero for a slight computational gain
-
-    """
-
-    def __init__(self, embedding_dim: int, emb_channels: int, bias=True):
-        super().__init__()
-        # TODO silu unused. Is this a bug? --noah 9/5/25
-        self.silu = nn.SiLU()
-        self.linear = nn.Linear(emb_channels, 3 * embedding_dim, bias=bias)
-        self.norm = nn.LayerNorm(embedding_dim, elementwise_affine=False, eps=1e-6)
-
-    def forward(
-        self,
-        x: torch.Tensor,
-        emb: torch.Tensor,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        emb = self.linear(emb)
-        shift, scale, gate = emb.chunk(3, dim=1)
-        x = self.norm(x) * (1 + scale[:, None, None]) + shift[:, None, None]
-        return x, gate[:, None, None]
+        Returns:
+            The modulated input and attention gate, followed by the MLP shift,
+            scale and gate when n_sublayers is two.
+        """
+        modulation = _broadcast_modulation(self.linear(emb), x.ndim)
+        shift, scale, *rest = modulation.chunk(3 * self.n_sublayers, dim=-1)
+        return super().forward(x, shift, scale, spatial_labels), *rest
 
 
 class ReLU2FeedForward(nn.Module):
@@ -315,6 +341,7 @@ class TransformerBlock(nn.Module):
         temporal_rope: bool = True,
         xsa: bool = False,
         spatial_q_gain_init: float | None = None,
+        spatial_label_dim: int = 0,
     ):
         super().__init__()
         self.dim = dim
@@ -333,9 +360,10 @@ class TransformerBlock(nn.Module):
         # We keep these boolean flags for backward-compatibility.
         self.pos_embed = None
 
-        # Define 3 blocks. Each block has its own normalization layer.
-        # 1. Self-Attn
-        self.norm1 = AdaLayerNormZero(dim, emb_channels=emb_channels)
+        # norm1 projects separate global triples for spatial attention and the MLP.
+        self.norm1 = AdaLayerNormZero(
+            dim, emb_channels, spatial_label_dim=spatial_label_dim
+        )
 
         attn_cls = _spatial_attention_cls(
             attention_backend,
@@ -346,7 +374,9 @@ class TransformerBlock(nn.Module):
         )
         self.temporal_attn = None
         if temporal_attention:
-            self.temporal_attn_norm = AdaLayerNormTemporalAttn(dim, emb_channels)
+            self.temporal_attn_norm = AdaLayerNormZero(
+                dim, emb_channels, n_sublayers=1, spatial_label_dim=spatial_label_dim
+            )
             self.temporal_attn = TemporalAttention(
                 embed_dim=dim,
                 num_heads=num_attention_heads,
@@ -373,7 +403,7 @@ class TransformerBlock(nn.Module):
             elementwise_affine=not qk_rms_norm,
         )
 
-        # 2. Cross-Attn
+        # Generic cross-attention is separate from packed observation attention.
         if cross_attention_dim is not None or double_self_attention:
             self.norm2 = nn.LayerNorm(dim, norm_eps, norm_elementwise_affine)
 
@@ -392,8 +422,10 @@ class TransformerBlock(nn.Module):
         else:
             self.attn2 = None
 
-        # 3. Feed-forward
-        self.norm3 = nn.LayerNorm(dim, norm_eps, norm_elementwise_affine)
+        # norm3 owns the MLP's LayerNorm and local projections.
+        self.norm3 = ModulatedLayerNorm(
+            dim, norm_eps, norm_elementwise_affine, spatial_label_dim
+        )
 
         if activation_fn == "relu2":
             self.ff = ReLU2FeedForward(
@@ -430,7 +462,8 @@ class TransformerBlock(nn.Module):
             self.obs_attn_norm = AdaLayerNormZero(
                 embedding_dim=dim,
                 emb_channels=emb_channels,
-                n_blocks=1,
+                n_sublayers=1,
+                spatial_label_dim=spatial_label_dim,
             )
             self.obs_attn = PixelCrossAttention(
                 token_dim=obs_token_dim,
@@ -443,7 +476,6 @@ class TransformerBlock(nn.Module):
                 pixel_attn_impl=pixel_attn_impl,
             )
 
-        # 4. Fuser
         if attention_type == "gated" or attention_type == "gated-text-image":
             # self.fuser = GatedSelfAttentionDense(
             #     dim, cross_attention_dim, num_attention_heads, attention_head_dim
@@ -461,11 +493,15 @@ class TransformerBlock(nn.Module):
         self._chunk_size = chunk_size
         self._chunk_dim = dim
 
-    def _apply_temporal_attention(self, hidden_states, emb, is_causal):
+    def _apply_temporal_attention(
+        self, hidden_states, emb, is_causal, spatial_labels=None
+    ):
         """Temporal attention needs every frame of a pixel on one rank. With time parallelism
         only the attention branch changes layout: its input goes out x-sharded and its output
         comes back t-sharded, so the fp32 residual stream never leaves its t-sharded layout."""
-        norm_hidden_states, gate = self.temporal_attn_norm(hidden_states, emb)
+        norm_hidden_states, gate = self.temporal_attn_norm(
+            hidden_states, emb, spatial_labels
+        )
         group = self._parallel_group
         if group is None:
             attn_output = self.temporal_attn(norm_hidden_states, is_causal)
@@ -480,7 +516,9 @@ class TransformerBlock(nn.Module):
                 shard_x(norm_hidden_states, group), is_causal
             )
             attn_output = shard_t(attn_output, group)
-        return torch.addcmul(hidden_states, self.drop_path(gate), attn_output)
+        return self.temporal_attn_norm.residual(
+            hidden_states, gate, attn_output, self.drop_path, spatial_labels
+        )
 
     def _apply_obs_attention(
         self,
@@ -488,6 +526,7 @@ class TransformerBlock(nn.Module):
         emb: torch.Tensor,
         obs_tokens,
         attention_packing,
+        spatial_labels=None,
     ) -> torch.Tensor:
         if self.obs_attn is None or self.obs_attn_norm is None:
             return hidden_states
@@ -509,12 +548,14 @@ class TransformerBlock(nn.Module):
         hidden_states_bt = hidden_states.reshape(
             batch_size * time_steps, npix, self.dim
         )
-        emb_bt = (
-            emb[:, None, :]
-            .expand(batch_size, time_steps, -1)
-            .reshape(batch_size * time_steps, emb.shape[-1])
+        if emb.ndim == 2:
+            emb = emb[:, None, :].expand(batch_size, time_steps, -1)
+        emb_bt = emb.flatten(0, 1)
+        if spatial_labels is not None:
+            spatial_labels = spatial_labels.flatten(0, 1)
+        norm_hidden_states, gate_obs = self.obs_attn_norm(
+            hidden_states_bt, emb_bt, spatial_labels
         )
-        norm_hidden_states, gate_obs = self.obs_attn_norm(hidden_states_bt, emb_bt)
         attn_output = self.obs_attn(
             norm_hidden_states,
             obs_tokens,
@@ -522,8 +563,8 @@ class TransformerBlock(nn.Module):
             attention_packing.cu_seqlens_k,
             group_map=attention_packing.group_map,
         ).view_as(hidden_states_bt)
-        hidden_states_bt = torch.addcmul(
-            hidden_states_bt, self.drop_path(gate_obs), attn_output
+        hidden_states_bt = self.obs_attn_norm.residual(
+            hidden_states_bt, gate_obs, attn_output, self.drop_path, spatial_labels
         )
         return hidden_states_bt.view_as(hidden_states)
 
@@ -540,19 +581,18 @@ class TransformerBlock(nn.Module):
         loop=None,
         is_causal: bool | None = None,
         checkpoint_ff: bool = False,
+        spatial_labels=None,
     ) -> torch.Tensor:
         # Input and output are t-sharded under time parallelism.
 
-        # 0. Self-Attention
+        # HealDA runs spatial attention, optional observation and temporal attention, then MLP.
         norm_hidden_states, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.norm1(
-            hidden_states, emb
+            hidden_states, emb, spatial_labels
         )
 
         if self.pos_embed is not None:
             norm_hidden_states = self.pos_embed(norm_hidden_states)
 
-        # 1. Prepare GLIGEN inputs
-        # Don't mutate dict
         if cross_attention_kwargs is not None:
             gligen_kwargs = cross_attention_kwargs.get("gligen")
             cross_attention_kwargs = {
@@ -572,15 +612,13 @@ class TransformerBlock(nn.Module):
                 **cross_attention_kwargs,
             )
 
-            hidden_states = torch.addcmul(
-                hidden_states, self.drop_path(gate_msa), attn_output
+            hidden_states = self.norm1.residual(
+                hidden_states, gate_msa, attn_output, self.drop_path, spatial_labels
             )
 
-        # 1.2 GLIGEN Control
         if gligen_kwargs is not None:
             hidden_states = self.fuser(hidden_states, gligen_kwargs["objs"])
 
-        # 3. Cross-Attention
         if self.attn2 is not None:
             norm_hidden_states = self.norm2(hidden_states)
 
@@ -599,20 +637,20 @@ class TransformerBlock(nn.Module):
         if self.obs_attn is not None:
             with healda.utils.profiling.nvtx_range("obs_attn"):
                 hidden_states = self._apply_obs_attention(
-                    hidden_states, emb, obs_tokens, attention_packing
+                    hidden_states, emb, obs_tokens, attention_packing, spatial_labels
                 )
 
         # temporal attention
         if self.temporal_attn is not None:
             with healda.utils.profiling.nvtx_range("temporal_attn"):
                 hidden_states = self._apply_temporal_attention(
-                    hidden_states, emb, is_causal
+                    hidden_states, emb, is_causal, spatial_labels
                 )
 
-        # 4. Feed-forward
-        # i2vgen doesn't have this norm ?????
         with healda.utils.profiling.nvtx_range("norm3"):
-            norm_hidden_states = self.norm3(hidden_states) * (1 + scale_mlp) + shift_mlp
+            norm_hidden_states = self.norm3(
+                hidden_states, shift_mlp, scale_mlp, spatial_labels
+            )
 
         with healda.utils.profiling.nvtx_range("ff"):
             if checkpoint_ff:
@@ -621,8 +659,8 @@ class TransformerBlock(nn.Module):
                 )
             else:
                 ff_output = self.ff(norm_hidden_states)
-            hidden_states = torch.addcmul(
-                hidden_states, self.drop_path(gate_mlp), ff_output
+            hidden_states = self.norm3.residual(
+                hidden_states, gate_mlp, ff_output, self.drop_path, spatial_labels
             )
         return hidden_states
 
@@ -760,6 +798,7 @@ class DiT(torch.nn.Module):
         temporal_rope: bool = True,
         xsa: bool = False,
         spatial_q_gain_init: float | None = None,
+        spatial_label_dim: int = 0,
     ):
         """
         Args:
@@ -780,6 +819,10 @@ class DiT(torch.nn.Module):
         self.spatial_token_order = pipeline_token_order(attention_backend)
         self.temporal_attention = temporal_attention
         self.compile_dit = compile_dit
+        if spatial_label_dim < 0 or (as_vit and spatial_label_dim):
+            raise ValueError("Spatial labels require a positive width and AdaLN")
+        self.spatial_label_dim = spatial_label_dim
+        self.label_dim = 0 if as_vit else label_dim
         self.as_vit = as_vit
         assert level_in >= level_model
         patch_size = 2 ** (level_in - level_model)
@@ -907,6 +950,7 @@ class DiT(torch.nn.Module):
                     attention_head_dim,
                     dropout=dropout,
                     emb_channels=emb_channels,
+                    spatial_label_dim=spatial_label_dim,
                     activation_fn=activation_fn,
                     attention_bias=attention_bias,
                     upcast_attention=upcast_attention,
@@ -1066,6 +1110,7 @@ class DiT(torch.nn.Module):
         class_labels,
         is_causal,
         gradient_checkpointing_last_n=0,
+        spatial_labels=None,
     ):
         # In vit mode, emb is ignored - Adapative scaling layers just return bias
         if self.as_vit:
@@ -1076,7 +1121,13 @@ class DiT(torch.nn.Module):
         else:
             if noise_labels is None:
                 raise ValueError("noise_labels is required when as_vit=False")
-            emb = self.noise_embed(noise_labels, class_labels)
+            if class_labels is not None and class_labels.ndim == 3:
+                b, t, _ = class_labels.shape
+                emb = self.noise_embed(
+                    noise_labels.repeat_interleave(t), class_labels.flatten(0, 1)
+                ).reshape(b, t, -1)
+            else:
+                emb = self.noise_embed(noise_labels, class_labels)
 
         n_blocks = len(blocks)
         if gradient_checkpointing_last_n > 0:
@@ -1096,21 +1147,24 @@ class DiT(torch.nn.Module):
                 args = (hidden_states, emb, obs_tokens, attention_packing)
                 if block_checkpointing > 1:
                     hidden_states = torch.utils.checkpoint.checkpoint(
-                        block, *args, use_reentrant=False, is_causal=is_causal
+                        block,
+                        *args,
+                        use_reentrant=False,
+                        is_causal=is_causal,
+                        spatial_labels=spatial_labels,
                     )
                 else:
                     hidden_states = block(
                         *args,
                         is_causal=is_causal,
+                        spatial_labels=spatial_labels,
                         checkpoint_ff=block_checkpointing == 1,
                     )
 
         # 3. Output
-        shift, scale = self.proj_out_1(emb).chunk(2, dim=1)
-        hidden_states = (
-            self.norm_out(hidden_states) * (1 + scale[:, None, None])
-            + shift[:, None, None]
-        )
+        modulation = _broadcast_modulation(self.proj_out_1(emb), hidden_states.ndim)
+        shift, scale = modulation.chunk(2, dim=-1)
+        hidden_states = self.norm_out(hidden_states) * (1 + scale) + shift
 
         return hidden_states
 
@@ -1203,6 +1257,7 @@ class DiT(torch.nn.Module):
         subdomain: Subdomain | None = None,
         level_localize: int | None = None,
         input_t_sharded: bool = True,
+        spatial_labels: torch.Tensor | None = None,
     ):
         """
         The [`DiTTransformer2DModel`] forward method.
@@ -1214,9 +1269,8 @@ class DiT(torch.nn.Module):
                 sharded along time.
             timestep ( `torch.LongTensor`, *optional*):
                 Used to indicate denoising step. Optional timestep to be applied as an embedding in `AdaLayerNorm`.
-            class_labels ( `torch.LongTensor` of shape `(batch size, num classes)`, *optional*):
-                Used to indicate class labels conditioning. Optional class labels to be applied as an embedding in
-                `AdaLayerZeroNorm`.
+            class_labels: Spatially global labels per sample `[B, C]` or per local frame `[B, T_local, C]`.
+            spatial_labels: Caller-encoded `[B, T_local, X, K]` features in backbone token order.
             cross_attention_kwargs ( `Dict[str, Any]`, *optional*):
                 A kwargs dictionary that if specified is passed along to the `AttentionProcessor` as defined under
                 `self.processor` in
@@ -1244,6 +1298,20 @@ class DiT(torch.nn.Module):
         hidden_states = self.encode(
             hidden_states, unified_obs, second_of_day, day_of_year, subdomain
         )  # (b, t, TP x, c) # t-sharded
+
+        frame_labels = class_labels is not None and class_labels.ndim == 3
+        if frame_labels or spatial_labels is not None:
+            if level_localize is not None:
+                raise NotImplementedError("Frame/spatial labels exclude level_localize")
+            if self._parallel_group is not None and not input_t_sharded:
+                raise NotImplementedError("Frame/spatial labels require time sharding")
+            b, t, x, _ = hidden_states.shape
+            if frame_labels and class_labels.shape != (b, t, self.label_dim):
+                raise ValueError("Expected frame labels [B, T_local, label_dim]")
+            if spatial_labels is not None:
+                k = self.spatial_label_dim
+                if not k or spatial_labels.shape != (b, t, x, k):
+                    raise ValueError("Expected [B, T_local, X, spatial_label_dim]")
 
         if level_localize is not None:
             if self._disk_attentions:
@@ -1285,6 +1353,7 @@ class DiT(torch.nn.Module):
             class_labels,
             is_causal,
             gradient_checkpointing_last_n=self.gradient_checkpointing_last_n,
+            spatial_labels=spatial_labels,
         )
 
         if level_localize:

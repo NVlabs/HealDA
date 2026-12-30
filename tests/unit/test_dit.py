@@ -114,7 +114,74 @@ def test_dit(checkpoint):
     out.out.sum().backward()
 
 
-def test_dit_localize():
+@pytest.fixture
+def conditioned_forward():
+    torch.manual_seed(0)
+    sensor = SensorEmbedderConfig(backbone_pixel_attn_num_heads=16)
+    net = DiT(
+        num_layers=1,
+        num_attention_heads=2,
+        attention_head_dim=16,
+        out_channels=3,
+        level_in=1,
+        level_model=1,
+        time_length=4,
+        label_dim=4,
+        spatial_label_dim=3,
+        gradient_checkpointing=2,
+        temporal_attention=True,
+        linear_temporal_attention=False,
+        backbone_pixel_attention=True,
+        sensor_embedder_config=sensor,
+        add_calendar=False,
+    )
+    x = torch.randn(2, 4, 4, 48)
+    noise = torch.tensor([0.1, 0.9])
+    obs = pack_observations_by_pixel(
+        UnifiedObservation.empty(
+            sensor.tokenizer_meta_dim, hpx_level=1, batch_dims=(2, 4)
+        )
+    )
+
+    def forward(labels, spatial=None):
+        return net(
+            x,
+            noise,
+            class_labels=labels,
+            spatial_labels=spatial,
+            unified_obs=obs,
+            is_causal=True,
+        ).out
+
+    return forward
+
+
+def test_frame_conditioning(conditioned_forward):
+    sample = torch.randn(2, 4)
+    frames = sample[:, None].repeat(1, 4, 1)
+    baseline = conditioned_forward(sample)
+    torch.testing.assert_close(conditioned_forward(frames), baseline)
+
+    frames[:, -1] += 1
+    changed = conditioned_forward(frames)
+    torch.testing.assert_close(changed[:, :, :-1], baseline[:, :, :-1])
+    assert not torch.allclose(changed[:, :, -1], baseline[:, :, -1])
+
+
+def test_spatial_conditioning(conditioned_forward):
+    labels = torch.randn(2, 4, 4)
+    spatial = torch.zeros(2, 4, 48, 3)
+    baseline = conditioned_forward(labels)
+    torch.testing.assert_close(conditioned_forward(labels, spatial), baseline)
+
+    spatial[0, -1, 7] = 1
+    changed = conditioned_forward(labels, spatial.requires_grad_())
+    assert not torch.allclose(changed, baseline)
+    changed.square().mean().backward()
+    assert spatial.grad[0, -1, 7].abs().sum() > 0
+
+
+def test_dit_localize(device):
     net = DiT(
         num_layers=1,
         level_in=4,
@@ -123,7 +190,6 @@ def test_dit_localize():
         in_channels=3,
         out_channels=3,
     )
-    device = "cuda"
     net.to(device)
 
     noise_labels = torch.ones([1], device=device)

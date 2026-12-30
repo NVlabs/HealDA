@@ -20,6 +20,7 @@ class StepInput:
     labels: torch.Tensor | None
     background: torch.Tensor | None = None
     subdomain: object | None = None
+    spatial_labels: torch.Tensor | None = None
 
 
 @dataclasses.dataclass
@@ -287,6 +288,7 @@ def run_model_step(
         condition,
         noise_labels=noise_labels,
         class_labels=batch.labels,
+        spatial_labels=batch.spatial_labels,
         second_of_day=batch.second_of_day,
         day_of_year=batch.day_of_year,
         unified_obs=unified_obs,

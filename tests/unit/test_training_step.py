@@ -221,7 +221,7 @@ def test_run_model_step_channel_mask_zeroes_and_rescales_loss():
     torch.testing.assert_close(out.mse, torch.tensor([[[[8.0, 8.0, 0.0, 0.0]]]]))
 
 
-def test_run_model_step_appends_background_to_condition():
+def test_run_model_step_appends_background_and_forwards_spatial_labels():
     stats = NormalizationStats(center=[0.0], scales=[1.0])
     batch = step.StepInput(
         target=torch.zeros(1, 1, 1, 2),
@@ -232,6 +232,7 @@ def test_run_model_step_appends_background_to_condition():
         unified_obs=None,
         labels=torch.empty(1, 0),
         background=torch.full((1, 1, 1, 2), 3.0),
+        spatial_labels=torch.randn(1, 1, 2, 3),
     )
     captured = {}
 
@@ -241,6 +242,7 @@ def test_run_model_step_appends_background_to_condition():
 
     def forward_fn(condition, **kwargs):
         captured["condition"] = condition
+        captured["spatial_labels"] = kwargs["spatial_labels"]
         return Prediction(torch.zeros_like(batch.target))
 
     out = step.run_model_step(
@@ -258,6 +260,7 @@ def test_run_model_step_appends_background_to_condition():
 
     expected_condition = torch.cat([batch.condition, batch.background], dim=1)
     torch.testing.assert_close(captured["condition"], expected_condition)
+    assert captured["spatial_labels"] is batch.spatial_labels
     torch.testing.assert_close(out.loss, torch.tensor(0.0))
 
 

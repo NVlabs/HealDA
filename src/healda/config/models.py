@@ -370,6 +370,7 @@ class ModelConfigV1:
     # Initial value of a learned query multiplier per spatial head.
     spatial_q_gain_init: float | None = None
     mlp_activation: str = "gelu-approximate"
+    spatial_label_dim: int = 0
 
     def dumps(self):
         return json.dumps(dataclasses.asdict(self))

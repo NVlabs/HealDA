@@ -8,6 +8,7 @@ All notable changes are documented in this file. The format is based on
 
 ### Added
 
+- DiT accepts conditioning labels per sample or per frame, with optional local features for each spatial token.
 - Optional GPS-RO quality check: drop an occultation whose normalised levels exceed a sigma limit (`nnja_gpsro_max_abs_sigma`, off by default).
 
 ### Changed

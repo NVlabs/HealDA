@@ -89,7 +89,6 @@ def convert_state_dict(
                 new_state_dict[key] = baked
                 continue
 
-        # Handle AdaLayerNormTemporalAttn: transformer_blocks.{i}.temporal_attn_norm.linear.{weight,bias}
         if ".temporal_attn_norm.linear." in key:
             if key.endswith(".weight"):
                 continue

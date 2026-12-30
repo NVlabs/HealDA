@@ -245,6 +245,7 @@ class TrainingLoop(loop.TrainingLoopBase):
     ## which datasets to include
 
     use_labels: bool = False  # lag labels / obs window labels
+    spatial_label_dim: int = 0
     label_dropout: float = 0.0
     legacy_label_bias: bool = (
         False  # For loading old checkpoints with trained label bias
@@ -792,6 +793,8 @@ class TrainingLoop(loop.TrainingLoopBase):
         return self._device_mesh["data", "time"]
 
     def setup(self, train: bool = True):
+        if self.spatial_label_dim and self.space_parallel > 1:
+            raise ValueError("Spatial label batches require space_parallel=1")
         if train:
             # Before any data loads: a missing optimizer package or bad recipe_args.
             self.training_recipe().check(self.recipe_args)
@@ -1118,12 +1121,16 @@ class TrainingLoop(loop.TrainingLoopBase):
         day_of_year,
         unified_obs=None,
         labels=None,
+        spatial_labels=None,
         background=None,
         return_both=False,
         timestamp,
         subdomain=None,
         **batch,
     ):
+        if train and self.spatial_label_dim and spatial_labels is None:
+            raise ValueError("Training with spatial_label_dim > 0 requires spatial_labels")
+
         with healda.utils.profiling.nvtx_range("broadcast_batch"):
             broadcast_batch = dict(
                 target=target,
@@ -1159,6 +1166,7 @@ class TrainingLoop(loop.TrainingLoopBase):
                 timestamp=timestamp,
                 unified_obs=unified_obs,
                 labels=labels,
+                spatial_labels=spatial_labels,
                 background=background,
                 subdomain=subdomain,
             ),
@@ -1447,6 +1455,7 @@ class TrainingLoop(loop.TrainingLoopBase):
             out_channels=out_channels,
             time_length=self.time_length if temporal_attention else 1,
             label_dim=label_dim,
+            spatial_label_dim=self.spatial_label_dim,
             label_dropout=self.label_dropout,
             legacy_label_bias=self.legacy_label_bias,
             obs_config=self.obs_config,

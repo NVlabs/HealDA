@@ -42,6 +42,7 @@ def get_model(config: ModelConfigV1) -> torch.nn.Module:
     embed_v2 = sensor_embedder_config is not None and config.sensors is not None
     block_options = dict(
         xsa=config.xsa,
+        spatial_label_dim=config.spatial_label_dim,
         spatial_q_gain_init=config.spatial_q_gain_init,
         activation_fn=config.mlp_activation,
         temporal_attention=config.dit_temporal_attention,

@@ -23,10 +23,10 @@ def _seed_linear(mod):
             p.add_(0.1 * torch.randn_like(p))
 
 
-def test_dit_block_setting_n_blocks_2():
+def test_packed_attention_and_mlp_modulation():
     torch.manual_seed(0)
     batch, time, npix = 2, 3, 48
-    ada = AdaLayerNormZero(embedding_dim=C, emb_channels=E, n_blocks=2)
+    ada = AdaLayerNormZero(embedding_dim=C, emb_channels=E, n_sublayers=2)
     _seed_linear(ada)
 
     x = torch.randn(batch, time, npix, C)
@@ -57,11 +57,11 @@ def test_dit_block_setting_n_blocks_2():
         torch.testing.assert_close(got, want, msg=lambda m, n=name: f"{n}: {m}")
 
 
-def test_obs_attn_setting_n_blocks_1():
+def test_observation_attention_modulation():
     torch.manual_seed(1)
     # The obs-attention path flattens batch and time into one leading dim.
     batch_time, npix = 6, 48
-    ada = AdaLayerNormZero(embedding_dim=C, emb_channels=E, n_blocks=1)
+    ada = AdaLayerNormZero(embedding_dim=C, emb_channels=E, n_sublayers=1)
     _seed_linear(ada)
 
     x = torch.randn(batch_time, npix, C)
@@ -85,7 +85,7 @@ def test_modulation_is_per_sample_and_broadcast():
     # dim, and identical samples must yield identical modulation.
     torch.manual_seed(2)
     batch_time, npix = 4, 20
-    ada = AdaLayerNormZero(embedding_dim=C, emb_channels=E, n_blocks=1)
+    ada = AdaLayerNormZero(embedding_dim=C, emb_channels=E, n_sublayers=1)
     _seed_linear(ada)
 
     emb = torch.randn(batch_time, E)
@@ -103,11 +103,42 @@ def test_modulation_is_per_sample_and_broadcast():
     assert not torch.allclose(gate[0], gate[2])
 
 
-@pytest.mark.parametrize("n_blocks", [1, 2])
-def test_output_count_matches_n_blocks(n_blocks):
-    ada = AdaLayerNormZero(embedding_dim=C, emb_channels=E, n_blocks=n_blocks)
+@pytest.mark.parametrize("n_sublayers", [1, 2])
+def test_output_count_matches_n_sublayers(n_sublayers):
+    ada = AdaLayerNormZero(embedding_dim=C, emb_channels=E, n_sublayers=n_sublayers)
     x = torch.randn(2, 5, C)
     emb = torch.randn(2, E)
     out = ada(x, emb)
-    # normed + one gate + (3*n_blocks - 3) extra modulation tensors.
-    assert len(out) == 3 * n_blocks - 1
+    assert len(out) == 3 * n_sublayers - 1
+
+
+@pytest.mark.parametrize("p", [0.0, 0.5])
+def test_spatial_modulation_matches_reference(p):
+    from healda.models.dit import DropPath, ModulatedLayerNorm
+
+    site = ModulatedLayerNorm(
+        16, eps=1e-4, elementwise_affine=True, spatial_label_dim=7
+    )
+    drop = DropPath(p)
+    x = torch.randn(8, 3, 5, 16, requires_grad=True)
+    spatial = torch.randn(8, 3, 5, 7, requires_grad=True)
+    shift, scale, gate = torch.randn(3, 8, 3, 1, 16, requires_grad=True).unbind()
+
+    update = site(x, shift, scale, spatial)
+    torch.manual_seed(42)
+    actual = site.residual(x, gate, update, drop, spatial)
+
+    normalized = F.layer_norm(x, (16,), site.weight, site.bias, eps=1e-4)
+    delta_shift, delta_scale = site.spatial_affine(spatial).chunk(2, -1)
+    expected_update = normalized * (1 + scale + delta_scale) + shift + delta_shift
+    torch.manual_seed(42)
+    expected = x + drop(gate + site.spatial_gate(spatial)) * expected_update
+    torch.testing.assert_close(actual, expected)
+
+    inputs = (x, spatial, shift, scale, gate, *site.parameters())
+    rng = torch.get_rng_state()
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.square().mean(), inputs),
+        torch.autograd.grad(expected.square().mean(), inputs),
+    )
+    assert torch.equal(torch.get_rng_state(), rng)
