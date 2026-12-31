@@ -1129,7 +1129,9 @@ class TrainingLoop(loop.TrainingLoopBase):
         **batch,
     ):
         if train and self.spatial_label_dim and spatial_labels is None:
-            raise ValueError("Training with spatial_label_dim > 0 requires spatial_labels")
+            raise ValueError(
+                "Training with spatial_label_dim > 0 requires spatial_labels"
+            )
 
         with healda.utils.profiling.nvtx_range("broadcast_batch"):
             broadcast_batch = dict(

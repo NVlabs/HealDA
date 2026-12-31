@@ -237,7 +237,9 @@ class HourlyLatlonTransform(torch.nn.Module):
             "labels": batch["labels"].to(device, non_blocking=True),
         }
         if "spatial_labels" in batch:
-            out["spatial_labels"] = batch["spatial_labels"].to(device, non_blocking=True)
+            out["spatial_labels"] = batch["spatial_labels"].to(
+                device, non_blocking=True
+            )
         if self._obs is not None and "unified_obs" in batch:
             obs_tensors, lengths = batch["unified_obs"]
             out["unified_obs"] = self._obs._device_transform_unified_obs(

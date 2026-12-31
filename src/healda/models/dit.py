@@ -220,7 +220,9 @@ class AdaLayerNormZero(ModulatedLayerNorm):
     ):
         super().__init__(embedding_dim, 1e-6, False, spatial_label_dim)
         self.n_sublayers = n_sublayers
-        self.linear = nn.Linear(emb_channels, 3 * n_sublayers * embedding_dim, bias=bias)
+        self.linear = nn.Linear(
+            emb_channels, 3 * n_sublayers * embedding_dim, bias=bias
+        )
 
     def forward(
         self,
